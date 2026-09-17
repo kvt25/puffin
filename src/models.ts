@@ -1,0 +1,188 @@
+// Thunder Pro — shared data model
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'TRACE';
+
+export const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE'];
+
+export interface KV {
+  key: string;
+  value: string;
+  enabled?: boolean;
+}
+
+export type BodyMode = 'none' | 'json' | 'text' | 'xml' | 'form' | 'binary' | 'graphql';
+export type AuthType = 'none' | 'basic' | 'bearer' | 'oauth2' | 'hawk' | 'digest' | 'ntlm';
+
+export interface RequestBody {
+  mode: BodyMode;
+  text?: string;        // json / text / xml / graphql payload
+  form?: KV[];          // x-www-form-urlencoded rows
+  binaryPath?: string;  // file path for binary uploads
+}
+
+export interface OAuth2Config {
+  grantType: 'authorization_code' | 'client_credentials' | 'password';
+  accessTokenUrl: string;
+  refreshTokenUrl?: string;
+  authorizationUrl?: string; // auth code flow only
+  clientId?: string;
+  clientSecret?: string;
+  scope?: string;
+  username?: string;
+  password?: string;
+}
+
+export interface HawkConfig {
+  authId: string;
+  authKey: string;
+  algorithm: 'sha256' | 'sha1';
+  user?: string;
+}
+
+export interface AuthConfig {
+  type: AuthType;
+  basic?: { username: string; password: string };
+  bearer?: { token: string };
+  oauth2?: OAuth2Config;
+  hawk?: HawkConfig;
+  digest?: { username: string; password: string };
+  ntlm?: { username: string; password: string; domain?: string; workstation?: string };
+}
+
+export interface Script {
+  name?: string;
+  code: string;
+}
+
+export interface TLRequest {
+  id: string;
+  kind?: 'request';
+  name: string;
+  method: HttpMethod;
+  url: string;
+  headers: KV[];
+  queryParams?: KV[];
+  body?: RequestBody;
+  auth?: AuthConfig;
+  scripts?: { preRequest?: Script[]; test?: Script[] };
+  /** Transport protocol. Undefined = 'http' (backward compatible). Non-HTTP is Pro. */
+  protocol?: Protocol;
+  ws?: WebSocketConfig;
+  sse?: SseConfig;
+  grpc?: GrpcConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type Protocol = 'http' | 'websocket' | 'sse' | 'grpc';
+
+export const PROTOCOLS: Protocol[] = ['http', 'websocket', 'sse', 'grpc'];
+
+export function protocolOf(req: TLRequest): Protocol {
+  return req.protocol || 'http';
+}
+
+export interface WebSocketConfig {
+  subprotocols?: string[];
+  /** Messages to send after connect (one per entry, {{vars}} substituted). */
+  messages?: string[];
+  /** Close the socket this many ms after the last send (default 5000). */
+  closeAfterMs?: number;
+  /** Max messages to collect before closing early (default 100). */
+  maxMessages?: number;
+}
+
+export interface SseConfig {
+  /** Only keep these event types (empty = all). */
+  eventTypes?: string[];
+  /** Stop reading after this many ms (default 10000). */
+  readDurationMs?: number;
+  /** Max events to collect (default 200). */
+  maxEvents?: number;
+  /** Last-Event-ID header value. */
+  lastEventId?: string;
+}
+
+export interface GrpcConfig {
+  /** Absolute or workspace-relative path to the .proto file. */
+  protoPath: string;
+  /** Fully-qualified service name, e.g. "helloworld.Greeter". */
+  service: string;
+  /** Unary method name, e.g. "SayHello". */
+  method: string;
+  /** JSON message body ({{vars}} substituted). */
+  messageJson?: string;
+  /** Metadata key/value rows ({{vars}} substituted). */
+  metadata?: KV[];
+  /** Use TLS (default false = insecure). */
+  tls?: boolean;
+}
+
+export interface TLFolder {
+  id: string;
+  kind: 'folder';
+  name: string;
+  children: Node[];
+}
+
+export type Node = TLFolder | TLRequest;
+
+export function isFolder(n: Node): n is TLFolder {
+  return (n as TLFolder).kind === 'folder' && Array.isArray((n as TLFolder).children);
+}
+
+export interface TLCollection {
+  id: string;
+  name: string;
+  description?: string;
+  root: TLFolder;
+  envIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EnvironmentKV extends KV {
+  isSecret?: boolean;
+}
+
+/** Secret stored in VS Code SecretStorage, referenced from the environment by id. */
+export interface SecretEntry {
+  id: string;
+  key: string;
+}
+
+export interface TLEnvironment {
+  id: string;
+  name: string;
+  variables: EnvironmentKV[];
+  secretVariables?: SecretEntry[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface HistoryEntry {
+  id: string;
+  requestId?: string;
+  requestName: string;
+  collectionName?: string;
+  method: HttpMethod;
+  protocol?: Protocol;
+  url: string;
+  status: number;
+  statusText: string;
+  ok: boolean;
+  timeMs: number;
+  sizeBytes: number;
+  at: number;
+  requestBodyText?: string;
+  responsePreview?: string; // first ~2000 chars
+}
+
+// ---- misc helpers ----
+export function genId(): string {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+
+export function now(): number {
+  return Date.now();
+}

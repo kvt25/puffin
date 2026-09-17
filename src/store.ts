@@ -1,0 +1,362 @@
+import {
+  TLCollection, TLEnvironment, HistoryEntry, TLFolder, TLRequest,
+  Node, isFolder, genId, SecretEntry, EnvironmentKV
+} from './models';
+import {
+  PersistenceAdapter, PersistedData, PersistHint,
+  SingleFileAdapter, normalizeData, EMPTY_DATA
+} from './storage';
+
+export type StoreChangeListener = () => void;
+
+/**
+ * JSON-backed store.
+ * Persistence is delegated to a PersistenceAdapter:
+ * Free = SingleFileAdapter, Pro = DirectoryAdapter (Git-native).
+ * Constructor accepts an adapter, an adapter factory, or a legacy
+ * file-path resolver for backward compatibility.
+ */
+export class Store {
+  private data: PersistedData = { ...EMPTY_DATA, collections: [], environments: [], history: [] };
+  private listeners = new Set<StoreChangeListener>();
+  private readonly adapterResolver: () => PersistenceAdapter;
+
+  constructor(adapterOrPathResolver: PersistenceAdapter | (() => string) | (() => PersistenceAdapter)) {
+    if (typeof adapterOrPathResolver === 'function') {
+      const fn = adapterOrPathResolver as () => unknown;
+      this.adapterResolver = () => {
+        const v = fn();
+        if (typeof v === 'string') {
+          return new SingleFileAdapter(fn as () => string);
+        }
+        return v as PersistenceAdapter;
+      };
+    } else {
+      const adapter = adapterOrPathResolver;
+      this.adapterResolver = () => adapter;
+    }
+  }
+
+  readonly onDidChange = (listener: StoreChangeListener): { dispose(): void } => {
+    this.listeners.add(listener);
+    return { dispose: () => { this.listeners.delete(listener); } };
+  };
+
+  get filePath(): string {
+    try {
+      return this.adapterResolver().displayPath;
+    } catch {
+      return '';
+    }
+  }
+
+  async load(): Promise<void> {
+    try {
+      this.data = normalizeData(await this.adapterResolver().load());
+    } catch {
+      this.data = { ...EMPTY_DATA, collections: [], environments: [], history: [] };
+    }
+  }
+
+  private async persist(hint?: PersistHint): Promise<void> {
+    await this.adapterResolver().persist(this.data, hint);
+    for (const fn of this.listeners) fn();
+  }
+
+  // ----- collections -----
+  get collections(): TLCollection[] { return this.data.collections; }
+
+  async addCollection(name: string): Promise<TLCollection> {
+    const c: TLCollection = {
+      id: genId(), name,
+      root: { id: genId(), kind: 'folder', name: '__root__', children: [] },
+      envIds: [],
+      createdAt: Date.now(), updatedAt: Date.now()
+    };
+    this.data.collections.push(c);
+    await this.persist({ kind: 'collection', collectionId: c.id });
+    return c;
+  }
+
+  findCollection(id: string): TLCollection | undefined {
+    return this.data.collections.find(c => c.id === id);
+  }
+
+  /** Locate a node anywhere in the tree. Returns [collection, parent, index]. */
+  locate(nodeId: string): { col: TLCollection; parent: TLFolder; index: number } | undefined {
+    for (const col of this.data.collections) {
+      const stack: TLFolder[] = [col.root];
+      while (stack.length) {
+        const f = stack.pop()!;
+        const idx = f.children.findIndex(ch => ch.id === nodeId);
+        if (idx >= 0) return { col, parent: f, index: idx };
+        for (const ch of f.children) if (isFolder(ch)) stack.push(ch);
+      }
+    }
+    return undefined;
+  }
+
+  findRequest(id: string): { req: TLRequest; col: TLCollection; parent: TLFolder } | undefined {
+    const loc = this.locate(id);
+    if (!loc) return undefined;
+    const n = loc.parent.children[loc.index];
+    if (isFolder(n)) return undefined;
+    return { req: n, col: loc.col, parent: loc.parent };
+  }
+
+  /** Collection root, collection id, or nested folder. */
+  findFolder(id: string): { col: TLCollection; folder: TLFolder } | undefined {
+    for (const col of this.data.collections) {
+      if (col.id === id || col.root.id === id) return { col, folder: col.root };
+      const stack: TLFolder[] = [col.root];
+      while (stack.length) {
+        const f = stack.pop()!;
+        for (const ch of f.children) {
+          if (isFolder(ch)) {
+            if (ch.id === id) return { col, folder: ch };
+            stack.push(ch);
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  async renameCollection(col: TLCollection, name: string): Promise<void> {
+    col.name = name; col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: col.id });
+  }
+
+  async deleteCollection(id: string): Promise<void> {
+    this.data.collections = this.data.collections.filter(c => c.id !== id);
+    await this.persist({ kind: 'collection-removed', collectionId: id });
+  }
+
+  /** Place collection `id` immediately before `beforeId`, or at the end when `beforeId` is null. */
+  async reorderCollection(id: string, beforeId: string | null): Promise<boolean> {
+    if (!moveBefore(this.data.collections, id, beforeId)) return false;
+    await this.persist({ kind: 'collections-order' });
+    return true;
+  }
+
+  async duplicateCollection(id: string): Promise<TLCollection | undefined> {
+    const src = this.findCollection(id);
+    if (!src) return undefined;
+    const copy: TLCollection = JSON.parse(JSON.stringify(src));
+    copy.id = genId();
+    copy.name = `${src.name} copy`;
+    copy.createdAt = copy.updatedAt = Date.now();
+    reids(copy.root);
+    this.data.collections.push(copy);
+    await this.persist({ kind: 'collection', collectionId: copy.id });
+    return copy;
+  }
+
+  async addChild(parentId: string, node: Node): Promise<void> {
+    const found = this.findFolder(parentId);
+    if (!found) throw new Error('parent not found');
+    found.folder.children.push(node);
+    found.col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: found.col.id });
+  }
+
+  async updateRequest(req: TLRequest): Promise<void> {
+    const loc = this.locate(req.id);
+    if (!loc) return;
+    if (isFolder(loc.parent.children[loc.index])) return;
+    req.updatedAt = Date.now();
+    loc.parent.children[loc.index] = req;
+    loc.col.updatedAt = Date.now();
+    await this.persist();
+  }
+
+  async renameNode(id: string, name: string): Promise<void> {
+    const loc = this.locate(id);
+    if (!loc) return;
+    const n = loc.parent.children[loc.index];
+    n.name = name;
+    if (!isFolder(n)) n.updatedAt = Date.now();
+    else loc.col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: loc.col.id });
+  }
+
+  async duplicateNode(id: string): Promise<void> {
+    const loc = this.locate(id);
+    if (!loc) return;
+    const copy: Node = JSON.parse(JSON.stringify(loc.parent.children[loc.index]));
+    assignIds(copy);
+    copy.name = `${copy.name} copy`;
+    loc.parent.children.splice(loc.index + 1, 0, copy);
+    loc.col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: loc.col.id });
+  }
+
+  async deleteNode(id: string): Promise<void> {
+    const loc = this.locate(id);
+    if (!loc) return;
+    loc.parent.children.splice(loc.index, 1);
+    loc.col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: loc.col.id });
+  }
+
+  async moveNode(id: string, destColId: string, destParentId: string | null, atIndex?: number): Promise<boolean> {
+    const loc = this.locate(id);
+    const destCol = this.findCollection(destColId);
+    if (!loc || !destCol) return false;
+
+    let destFolder: TLFolder;
+    if (destParentId) {
+      const found = this.findFolder(destParentId);
+      if (!found || found.col.id !== destColId) return false;
+      destFolder = found.folder;
+    } else {
+      destFolder = destCol.root;
+    }
+
+    const node = loc.parent.children[loc.index];
+    if (isFolder(node) && (node.id === destFolder.id || containsFolder(node, destFolder))) {
+      return false;
+    }
+
+    const srcColId = loc.col.id;
+    loc.parent.children.splice(loc.index, 1);
+    let idx = atIndex;
+    if (idx === undefined || idx > destFolder.children.length) {
+      destFolder.children.push(node);
+    } else {
+      if (loc.parent === destFolder && loc.index < idx) idx -= 1;
+      destFolder.children.splice(Math.max(0, idx), 0, node);
+    }
+    loc.col.updatedAt = destCol.updatedAt = Date.now();
+    if (srcColId === destCol.id) {
+      await this.persist({ kind: 'collection', collectionId: destCol.id });
+    } else {
+      // Cross-collection move touches two files; bulk keeps both in sync.
+      await this.persist({ kind: 'bulk' });
+    }
+    return true;
+  }
+
+  // ----- environments -----
+  get environments(): TLEnvironment[] { return this.data.environments; }
+
+  async addEnvironment(name: string, variables: EnvironmentKV[] = []): Promise<TLEnvironment> {
+    const e: TLEnvironment = { id: genId(), name, variables, secretVariables: [], createdAt: Date.now(), updatedAt: Date.now() };
+    this.data.environments.push(e);
+    await this.persist({ kind: 'environment' });
+    return e;
+  }
+
+  findEnvironment(id: string | null | undefined): TLEnvironment | undefined {
+    return this.data.environments.find(e => e.id === id);
+  }
+
+  async updateEnvironment(env: TLEnvironment): Promise<void> {
+    env.updatedAt = Date.now();
+    await this.persist({ kind: 'environment' });
+  }
+
+  async deleteEnvironment(id: string): Promise<void> {
+    this.data.environments = this.data.environments.filter(e => e.id !== id);
+    for (const c of this.data.collections) c.envIds = c.envIds.filter(x => x !== id);
+    if (this.data.activeEnvironmentId === id) this.data.activeEnvironmentId = null;
+    await this.persist({ kind: 'bulk' });
+  }
+
+  async duplicateEnvironment(id: string): Promise<TLEnvironment | undefined> {
+    const src = this.findEnvironment(id);
+    if (!src) return undefined;
+    const copy: TLEnvironment = JSON.parse(JSON.stringify(src));
+    copy.id = genId(); copy.name = `${src.name} copy`;
+    copy.createdAt = copy.updatedAt = Date.now();
+    this.data.environments.push(copy);
+    await this.persist({ kind: 'environment' });
+    return copy;
+  }
+
+  async linkEnvironment(collectionId: string, envId: string): Promise<void> {
+    const c = this.findCollection(collectionId);
+    if (c && !c.envIds.includes(envId)) {
+      c.envIds.push(envId); c.updatedAt = Date.now();
+      await this.persist({ kind: 'collection', collectionId: c.id });
+    }
+  }
+
+  get activeEnvironmentId(): string | null { return this.data.activeEnvironmentId ?? null; }
+  setActiveEnvironment(id: string | null): void { this.data.activeEnvironmentId = id; }
+  async saveActiveEnvironment(id: string | null): Promise<void> {
+    this.setActiveEnvironment(id);
+    await this.persist({ kind: 'activeEnv' });
+  }
+
+  // ----- secrets -----
+  setSecrets(env: TLEnvironment, entries: SecretEntry[]): void {
+    env.secretVariables = entries;
+  }
+
+  // ----- bulk import -----
+  async insertImported(cols: TLCollection[], envs: TLEnvironment[]): Promise<void> {
+    this.data.collections.push(...cols);
+    this.data.environments.push(...envs);
+    await this.persist({ kind: 'bulk' });
+  }
+
+  // ----- history -----
+  get history(): HistoryEntry[] { return this.data.history; }
+
+  async pushHistory(entry: HistoryEntry): Promise<void> {
+    this.data.history.unshift(entry);
+    if (this.data.history.length > 500) this.data.history.length = 500;
+    await this.persist({ kind: 'history' });
+  }
+
+  async clearHistory(): Promise<void> {
+    this.data.history = [];
+    await this.persist({ kind: 'history' });
+  }
+
+  async deleteHistoryEntry(id: string): Promise<void> {
+    this.data.history = this.data.history.filter(h => h.id !== id);
+    await this.persist({ kind: 'history' });
+  }
+}
+
+function reids(f: TLFolder): void {
+  f.id = genId();
+  for (const ch of f.children) {
+    if (isFolder(ch)) reids(ch); else ch.id = genId();
+  }
+}
+
+function assignIds(n: Node): void {
+  if (isFolder(n)) reids(n); else n.id = genId();
+}
+
+/** Move `id` so it sits immediately before `beforeId` (or at the end if `beforeId` is null). */
+export function moveBefore<T extends { id: string }>(items: T[], id: string, beforeId: string | null): boolean {
+  const from = items.findIndex(x => x.id === id);
+  if (from < 0) return false;
+  const currentNext = from + 1 < items.length ? items[from + 1].id : null;
+  if (beforeId === id || currentNext === beforeId) return false;
+  if (beforeId !== null && !items.some(x => x.id === beforeId)) return false;
+  const [item] = items.splice(from, 1);
+  if (beforeId === null) {
+    items.push(item);
+  } else {
+    const to = items.findIndex(x => x.id === beforeId);
+    if (to < 0) {
+      items.splice(from, 0, item);
+      return false;
+    }
+    items.splice(to, 0, item);
+  }
+  return true;
+}
+
+function containsFolder(folder: TLFolder, maybeInside: TLFolder): boolean {
+  if (folder.id === maybeInside.id) return true;
+  for (const ch of folder.children) {
+    if (isFolder(ch) && containsFolder(ch, maybeInside)) return true;
+  }
+  return false;
+}

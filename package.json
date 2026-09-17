@@ -1,0 +1,472 @@
+{
+  "name": "thunder-pro",
+  "displayName": "Thunder Pro",
+  "description": "Lightweight REST client for VS Code — free unlimited HTTP collections, envs, scripts and runner. Pro: WebSocket/SSE/gRPC, CLI/CI, Git-native sync, data-driven runs, OpenAPI, BYOK AI.",
+  "version": "1.0.0",
+  "publisher": "kienvo",
+  "private": true,
+  "pricing": "Trial",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.84.0"
+  },
+  "categories": [
+    "Other",
+    "Testing"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "bin": {
+    "thunder-pro": "./out/cli.js"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "thunder-pro-sidebar",
+          "title": "Thunder Pro",
+          "icon": "media/sidebar.svg"
+        }
+      ]
+    },
+    "views": {
+      "thunder-pro-sidebar": [
+        {
+          "type": "webview",
+          "id": "thunderPro.sidebar",
+          "name": "Thunder Pro",
+          "retainContextWhenHidden": true
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "thunderPro.focus",
+        "title": "Focus",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.newCollection",
+        "title": "New Collection",
+        "category": "Thunder Pro",
+        "icon": "$(add)"
+      },
+      {
+        "command": "thunderPro.newRequest",
+        "title": "New Request",
+        "category": "Thunder Pro",
+        "icon": "$(add)"
+      },
+      {
+        "command": "thunderPro.newFolder",
+        "title": "New Folder",
+        "category": "Thunder Pro",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "thunderPro.newEnvironment",
+        "title": "Create Environment",
+        "category": "Thunder Pro",
+        "icon": "$(add)"
+      },
+      {
+        "command": "thunderPro.sendRequest",
+        "title": "Send Request",
+        "category": "Thunder Pro",
+        "icon": "$(play)"
+      },
+      {
+        "command": "thunderPro.openRequest",
+        "title": "Open Request",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.renameRequest",
+        "title": "Rename Request",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.duplicateRequest",
+        "title": "Duplicate Request",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.deleteRequest",
+        "title": "Delete Request",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.renameFolder",
+        "title": "Rename Folder",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.deleteFolder",
+        "title": "Delete Folder",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.moveRequest",
+        "title": "Move Request to Collection/Folder…",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.renameCollection",
+        "title": "Rename Collection",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.duplicateCollection",
+        "title": "Duplicate Collection",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.deleteCollection",
+        "title": "Delete Collection",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.exportCollection",
+        "title": "Export Collection (Postman v2.1)",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.runCollection",
+        "title": "Run Collection",
+        "category": "Thunder Pro",
+        "icon": "$(run-all)"
+      },
+      {
+        "command": "thunderPro.editEnvironment",
+        "title": "Edit Environment",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.setActiveEnvironment",
+        "title": "Set Active Environment",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.duplicateEnvironment",
+        "title": "Duplicate Environment",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.deleteEnvironment",
+        "title": "Delete Environment",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.clearActiveEnvironment",
+        "title": "Clear Active Environment",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.importCurl",
+        "title": "Import cURL Command",
+        "category": "Thunder Pro",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "thunderPro.importFromEditorSelection",
+        "title": "Thunder Pro: Import cURL from Selection",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.importPostman",
+        "title": "Import Postman Collection / Environment",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.importThunderClient",
+        "title": "Import from Thunder Client",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.generateCode",
+        "title": "Generate Client Code for Request",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.copyRequestAsCurl",
+        "title": "Copy as cURL",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.setAuthForRequest",
+        "title": "Set Auth for Active Request",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.replayHistory",
+        "title": "Send Again",
+        "category": "Thunder Pro",
+        "icon": "$(history)"
+      },
+      {
+        "command": "thunderPro.deleteHistoryEntry",
+        "title": "Delete Entry",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.clearHistory",
+        "title": "Clear History",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.refresh",
+        "title": "Refresh",
+        "category": "Thunder Pro",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "thunderPro.activateLicense",
+        "title": "Activate Pro License",
+        "category": "Thunder Pro",
+        "icon": "$(key)"
+      },
+      {
+        "command": "thunderPro.deactivateLicense",
+        "title": "Deactivate Pro License",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.manageLicense",
+        "title": "Show License Status",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.migrateToMultiFile",
+        "title": "Migrate to Git-Native Multi-File Storage (Pro)",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.importOpenApi",
+        "title": "Import OpenAPI Document (Pro)",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.exportOpenApi",
+        "title": "Export Collection as OpenAPI (Pro)",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.setAiKey",
+        "title": "Set AI Key (BYOK, Pro)",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.aiExplainResponse",
+        "title": "AI: Explain Last Response (Pro)",
+        "category": "Thunder Pro"
+      },
+      {
+        "command": "thunderPro.aiGenerateTests",
+        "title": "AI: Generate Tests for Last Response (Pro)",
+        "category": "Thunder Pro"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "thunderPro.refresh",
+          "when": "view == thunderPro.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "thunderPro.newCollection",
+          "when": "view == thunderPro.sidebar",
+          "group": "1_create@1"
+        },
+        {
+          "command": "thunderPro.newEnvironment",
+          "when": "view == thunderPro.sidebar",
+          "group": "1_create@2"
+        },
+        {
+          "command": "thunderPro.importCurl",
+          "when": "view == thunderPro.sidebar",
+          "group": "2_import@1"
+        },
+        {
+          "command": "thunderPro.importPostman",
+          "when": "view == thunderPro.sidebar",
+          "group": "2_import@2"
+        },
+        {
+          "command": "thunderPro.importThunderClient",
+          "when": "view == thunderPro.sidebar",
+          "group": "2_import@3"
+        },
+        {
+          "command": "thunderPro.clearHistory",
+          "when": "view == thunderPro.sidebar",
+          "group": "3_history@1"
+        },
+        {
+          "command": "thunderPro.activateLicense",
+          "when": "view == thunderPro.sidebar && !thunderPro.isPro",
+          "group": "navigation@99"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "thunderPro.importFromEditorSelection",
+          "when": "editorHasSelection",
+          "group": "9_thunderpro"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "thunderPro.newRequest",
+        "key": "ctrl+shift+r",
+        "mac": "cmd+shift+r"
+      },
+      {
+        "command": "thunderPro.focus",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t"
+      }
+    ],
+    "configuration": {
+      "title": "Thunder Pro",
+      "properties": {
+        "thunderPro.requestTimeoutMs": {
+          "type": "number",
+          "default": 30000,
+          "description": "Request timeout in milliseconds."
+        },
+        "thunderPro.followRedirects": {
+          "type": "boolean",
+          "default": true,
+          "description": "Follow HTTP redirects automatically."
+        },
+        "thunderPro.rememberCookies": {
+          "type": "boolean",
+          "default": true,
+          "description": "Persist cookies between requests (per-host cookie jar)."
+        },
+        "thunderPro.oauth2CallbackPort": {
+          "type": "number",
+          "default": 53990,
+          "description": "Local port used for the OAuth2 authorization-code redirect."
+        },
+        "thunderPro.dataFilePath": {
+          "type": "string",
+          "default": "",
+          "description": "Custom location of thunder-pro-data.json (defaults to workspace storage). Leave empty unless you want collections synced in a repo folder."
+        },
+        "thunderPro.responseLayout": {
+          "type": "string",
+          "enum": [
+            "bottom",
+            "right"
+          ],
+          "default": "bottom",
+          "description": "Where the response pane sits relative to the request editor: below it, or to the right."
+        },
+        "thunderPro.licenseKey": {
+          "type": "string",
+          "default": "",
+          "description": "Thunder Pro Pro license key (or use the Activate Pro License command, which stores it securely). Leave empty for Free/trial."
+        },
+        "thunderPro.licenseWorkerUrl": {
+          "type": "string",
+          "default": "",
+          "description": "License validation worker URL (Cloudflare Worker proxying LemonSqueezy). Leave empty for local dev (TL-TEST-* keys only)."
+        },
+        "thunderPro.storageMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "single",
+            "multi"
+          ],
+          "default": "auto",
+          "description": "Storage layout: auto detects from dataFilePath (.json file = single, folder = Git-native multi-file Pro). Override to force a mode."
+        },
+        "thunderPro.aiProvider": {
+          "type": "string",
+          "enum": ["openai", "anthropic", "custom"],
+          "default": "openai",
+          "description": "AI provider for Pro BYOK features (explain response, generate tests)."
+        },
+        "thunderPro.aiModel": {
+          "type": "string",
+          "default": "gpt-4o-mini",
+          "description": "AI model name (e.g. gpt-4o-mini, claude-3-5-haiku-latest, or a custom OpenAI-compatible model)."
+        },
+        "thunderPro.aiBaseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Custom AI base URL for OpenAI-compatible gateways (leave empty for provider defaults)."
+        }
+      }
+    },
+    "colors": [
+      {
+        "id": "thunderPro.get",
+        "description": "GET method badge color.",
+        "defaults": {
+          "dark": "#6bd98a",
+          "light": "#2e8f55"
+        }
+      },
+      {
+        "id": "thunderPro.post",
+        "description": "POST method badge color.",
+        "defaults": {
+          "dark": "#f5c26b",
+          "light": "#a06b00"
+        }
+      },
+      {
+        "id": "thunderPro.put",
+        "description": "PUT/PATCH method badge color.",
+        "defaults": {
+          "dark": "#6bb3f5",
+          "light": "#0069c2"
+        }
+      },
+      {
+        "id": "thunderPro.delete",
+        "description": "DELETE method badge color.",
+        "defaults": {
+          "dark": "#f56b6b",
+          "light": "#c20202"
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -w -p ./",
+    "test": "yarn compile && node out/test/runTest.js",
+    "package": "vsce package",
+    "cli": "yarn compile && node out/cli.js"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.6",
+    "@types/node": "^18.19.0",
+    "@types/vscode": "^1.84.0",
+    "@types/ws": "^8.18.1",
+    "@vscode/test-electron": "^2.3.9",
+    "@vscode/vsce": "^3.0.0",
+    "mocha": "^10.3.0",
+    "typescript": "^5.4.0"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.4",
+    "@grpc/proto-loader": "^0.8.1",
+    "axios": "^1.7.2",
+    "hawk": "^9.0.1",
+    "http-proxy-agent": "^7.0.1",
+    "https-proxy-agent": "^7.0.1",
+    "postman-collection": "^4.4.0",
+    "socks-proxy-agent": "^8.0.3",
+    "ws": "^8.21.3",
+    "yaml": "^2.9.0"
+  }
+}

@@ -1,0 +1,1448 @@
+import * as vscode from 'vscode';
+import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, genId, now } from './models';
+import { LicenseState } from './license';
+
+export interface RequestPanelCallbacks {
+  onSave(req: TLRequest): Promise<void>;
+  onSend(req: TLRequest): void;
+  onGetOAuth2Token(oauth2: any): Promise<string | null>;
+  onPickBinaryFile(): Promise<string | undefined>;
+  activeEnvName(): string;
+  resolvePreviewVars(text: string): Promise<string>;
+}
+
+interface PanelSet { panel: vscode.WebviewPanel; req: TLRequest; callbacks: RequestPanelCallbacks; ready: boolean; pending: any[]; }
+
+export type ResponseLayout = 'bottom' | 'right';
+
+export class RequestPanelManager {
+  private panels = new Map<string, PanelSet>();
+  private getLicense: () => LicenseState = () => ({ tier: 'free', cachedAt: 0, lastCheck: 0 });
+
+  constructor(private ctx: vscode.ExtensionContext) {
+    ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('thunderPro.responseLayout')) void this.broadcastWorkspace();
+    }));
+  }
+
+  setLicenseGetter(getter: () => LicenseState): void {
+    this.getLicense = getter;
+  }
+
+  async show(req: TLRequest, callbacks: RequestPanelCallbacks): Promise<void> {
+    const existing = this.panels.get(req.id);
+    if (existing) {
+      existing.panel.reveal(vscode.ViewColumn.One);
+      await this.postRequest(existing.panel, req);
+      return;
+    }
+
+    const panel = vscode.window.createWebviewPanel(
+      'thunderPro.request',
+      `${req.protocol && req.protocol !== 'http' ? req.protocol.toUpperCase() : req.method} ${req.name}`,
+      vscode.ViewColumn.One,
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        enableCommandUris: false,
+        localResourceRoots: []
+      }
+    );
+    const set: PanelSet = { panel, req, callbacks, ready: false, pending: [] };
+    this.panels.set(req.id, set);
+
+    panel.webview.html = this.renderHtml(panel.webview);
+
+    panel.onDidDispose(() => this.panels.delete(req.id), null, this.ctx.subscriptions);
+
+    panel.webview.onDidReceiveMessage(async (m: any) => {
+      const cur = this.panels.get(req.id);
+      if (!cur) return;
+      switch (m?.type) {
+        case 'ready': {
+          cur.ready = true;
+          await this.postRequest(cur.panel, cur.req);
+          for (const p of cur.pending.splice(0)) {
+            await cur.panel.webview.postMessage(p);
+          }
+          break;
+        }
+        case 'save': {
+          cur.req = normalizeRequest(m.request, cur.req);
+          await callbacks.onSave(cur.req);
+          cur.panel.title = `${cur.req.protocol && cur.req.protocol !== 'http' ? cur.req.protocol.toUpperCase() : cur.req.method} ${cur.req.name}`;
+          break;
+        }
+        case 'send': {
+          const draft = normalizeRequest(m.request, cur.req);
+          cur.req = draft; // keep latest edits even if user didn't save
+          callbacks.onSend(draft);
+          break;
+        }
+        case 'get-oauth2-token': {
+          try {
+            const token = await callbacks.onGetOAuth2Token(m.oauth2);
+            await panel.webview.postMessage({ type: 'token', token: token || '(failed)' });
+          } catch (e: any) {
+            await panel.webview.postMessage({ type: 'token', token: `Error: ${e.message}` });
+          }
+          break;
+        }
+        case 'pick-file': {
+          const p = await callbacks.onPickBinaryFile();
+          await panel.webview.postMessage({ type: 'file-picked', path: p || '' });
+          break;
+        }
+        case 'resolve-vars': {
+          const resolved = await callbacks.resolvePreviewVars(String(m.text || ''));
+          await panel.webview.postMessage({ type: 'vars-resolved', original: m.text, resolved });
+          break;
+        }
+        case 'set-layout': {
+          const layout = parseLayout(m.layout);
+          await vscode.workspace.getConfiguration('thunderPro').update(
+            'responseLayout', layout, vscode.ConfigurationTarget.Global
+          );
+          break;
+        }
+        case 'set-split': {
+          const layout = parseLayout(m.layout);
+          const pct = clampSplitPct(m.pct);
+          await this.ctx.workspaceState.update(splitPctKey(layout), pct);
+          break;
+        }
+        case 'activate-license': {
+          void vscode.commands.executeCommand('thunderPro.activateLicense');
+          break;
+        }
+        case 'ai-explain': {
+          void vscode.commands.executeCommand('thunderPro.aiExplainResponse');
+          break;
+        }
+        case 'ai-gen-tests': {
+          void vscode.commands.executeCommand('thunderPro.aiGenerateTests');
+          break;
+        }
+      }
+    }, null, this.ctx.subscriptions);
+  }
+
+  private async safePost(requestId: string, message: any): Promise<void> {
+    const set = this.panels.get(requestId);
+    if (!set) return;
+    if (!set.ready) { set.pending.push(message); return; }
+    try {
+      await set.panel.webview.postMessage(message);
+    } catch {
+      /* panel disposed mid-send */
+    }
+  }
+
+  async postResponse(requestId: string, result: any): Promise<void> {
+    await this.safePost(requestId, { type: 'response', payload: result });
+  }
+
+  async postStatus(requestId: string, status: 'sending' | 'idle'): Promise<void> {
+    await this.safePost(requestId, { type: 'status', status });
+  }
+
+  async postAiTests(requestId: string, code: string): Promise<void> {
+    await this.safePost(requestId, { type: 'ai-tests', code });
+  }
+
+  /** Called when environment changed — update all open panels' env label. */
+  async broadcastEnv(name: string): Promise<void> {
+    for (const set of this.panels.values()) {
+      if (!set.ready) { set.pending.push({ type: 'env-changed', name }); continue; }
+      try { await set.panel.webview.postMessage({ type: 'env-changed', name }); } catch { /* disposed */ }
+    }
+  }
+
+  /** Called when license changed — update Pro-gated UI in open panels. */
+  async broadcastLicense(state?: LicenseState): Promise<void> {
+    const lic = state || this.getLicense();
+    const payload = { tier: lic.tier, daysLeft: lic.daysLeft, email: lic.email };
+    for (const set of this.panels.values()) {
+      if (!set.ready) { set.pending.push({ type: 'license-changed', license: payload }); continue; }
+      try { await set.panel.webview.postMessage({ type: 'license-changed', license: payload }); } catch { /* disposed */ }
+    }
+  }
+
+  private async postRequest(panel: vscode.WebviewPanel, req: TLRequest): Promise<void> {
+    const lic = this.getLicense();
+    await panel.webview.postMessage({
+      type: 'request',
+      request: req,
+      envName: this.envLabel(req),
+      license: { tier: lic.tier, daysLeft: lic.daysLeft, email: lic.email },
+      ...this.workspaceChrome()
+    });
+  }
+
+  private async broadcastWorkspace(): Promise<void> {
+    const chrome = this.workspaceChrome();
+    for (const set of this.panels.values()) {
+      if (!set.ready) { set.pending.push({ type: 'workspace', ...chrome }); continue; }
+      try { await set.panel.webview.postMessage({ type: 'workspace', ...chrome }); } catch { /* disposed */ }
+    }
+  }
+
+  private workspaceChrome(): { layout: ResponseLayout; splitPct: Record<ResponseLayout, number> } {
+    return {
+      layout: currentLayout(),
+      splitPct: {
+        bottom: clampSplitPct(this.ctx.workspaceState.get<number>(splitPctKey('bottom'), 50)),
+        right: clampSplitPct(this.ctx.workspaceState.get<number>(splitPctKey('right'), 50))
+      }
+    };
+  }
+
+  private envLabel(_req: TLRequest): string { return ''; }
+
+  private renderHtml(webview: vscode.Webview): string {
+    const nonce = genId();
+    const layout = currentLayout();
+    return /* html */ `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource ?? "'self'"} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource ?? 'none'};">
+<style>
+  :root { --tl-border: var(--vscode-panel-border, rgba(128,128,128,.3)); --tl-bg: var(--vscode-editor-background); }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { font-family: var(--vscode-font-family); color: var(--vscode-editor-foreground); background: var(--tl-bg); padding: 0; margin: 0; font-size: 13px; overflow: hidden; }
+  .shell { display:flex; flex-direction:column; height:100%; padding:10px 12px 8px; }
+  .chrome { flex-shrink:0; }
+  .workspace { flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; }
+  .workspace[data-layout="bottom"] { flex-direction:column; }
+  .workspace[data-layout="right"] { flex-direction:row; }
+  .req-pane, .resp-pane { flex:1 1 50%; overflow:hidden; display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .workspace[data-layout="bottom"] .req-pane, .workspace[data-layout="bottom"] .resp-pane { min-height:80px; }
+  .workspace[data-layout="right"] .req-pane, .workspace[data-layout="right"] .resp-pane { min-width:180px; }
+  .splitter { flex:0 0 6px; position:relative; background:transparent; touch-action:none; }
+  .workspace[data-layout="bottom"] .splitter { cursor:row-resize; }
+  .workspace[data-layout="right"] .splitter { cursor:col-resize; }
+  .splitter::after { content:''; position:absolute; background:var(--tl-border); }
+  .workspace[data-layout="bottom"] .splitter::after { left:0; right:0; top:2px; height:1px; }
+  .workspace[data-layout="right"] .splitter::after { top:0; bottom:0; left:2px; width:1px; }
+  .splitter:hover::after, .splitter.dragging::after { background:var(--vscode-focusBorder); }
+  .workspace[data-layout="bottom"] .splitter:hover::after, .workspace[data-layout="bottom"] .splitter.dragging::after { height:2px; }
+  .workspace[data-layout="right"] .splitter:hover::after, .workspace[data-layout="right"] .splitter.dragging::after { width:2px; }
+  .layout-switch { display:flex; flex:0 0 auto; }
+  .layout-opt { padding:5px 9px; font-size:12px; border-radius:0; }
+  .layout-opt:first-child { border-radius:3px 0 0 3px; }
+  .layout-opt:last-child { border-radius:0 3px 3px 0; }
+  .layout-opt.active { outline:1px solid var(--vscode-focusBorder); outline-offset:-1px; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .urlbar { display:flex; gap:6px; align-items:center; flex-wrap:wrap; width:100%; flex-shrink:0; }
+  input[type=text], textarea, select {
+    background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+    border:1px solid var(--tl-border); border-radius:3px; padding:5px 7px; font-family:inherit; font-size:13px;
+  }
+  input[type=text]:focus, textarea:focus, select:focus { outline:1px solid var(--vscode-focusBorder); }
+  textarea.code { font-family:var(--vscode-editor-font-family, monospace); width:100%; min-height:120px; resize:vertical; white-space:pre; }
+  #pane-body.pane.active { display:flex; flex-direction:column; overflow:auto; }
+  #pane-body .code-editor, #pane-body textarea.body-editor.code { flex:1 1 auto; min-height:0; }
+  .code-editor {
+    position:relative; overflow:hidden; min-height:140px;
+    display:flex; flex-direction:column;
+    border:1px solid var(--tl-border); border-radius:3px;
+    background: var(--vscode-editor-background, var(--vscode-input-background));
+  }
+  .code-editor:focus-within { outline:1px solid var(--vscode-focusBorder); }
+  .code-hl, .code-input {
+    font-family: var(--vscode-editor-font-family, Menlo, Monaco, Consolas, monospace); font-size:13px; line-height:1.5;
+    tab-size:2; white-space:pre; word-wrap:normal; overflow-wrap:normal;
+    padding:8px 10px; margin:0; border:0; box-sizing:border-box;
+    font-variant-ligatures: none; letter-spacing:0; font-weight:400;
+  }
+  .code-hl {
+    position:absolute; top:0; left:0; min-width:100%; z-index:1;
+    pointer-events:none; overflow:visible; background:transparent;
+    color: var(--vscode-editor-foreground);
+  }
+  .code-input {
+    position:relative; z-index:0; display:block; width:100%; flex:1 1 auto; min-height:140px;
+    resize:none; overflow:auto;
+    background:transparent !important; background-color:transparent !important;
+    color:transparent !important; -webkit-text-fill-color:transparent !important;
+    caret-color: var(--vscode-editor-foreground) !important;
+    outline:none !important; forced-color-adjust:none;
+  }
+  .code-input::placeholder {
+    color: var(--vscode-input-placeholderForeground, rgba(128,128,128,.55)) !important;
+    -webkit-text-fill-color: var(--vscode-input-placeholderForeground, rgba(128,128,128,.55)) !important;
+    opacity:1;
+  }
+  .code-input::selection {
+    background: var(--vscode-editor-selectionBackground, rgba(38,79,120,.72));
+    color:transparent; -webkit-text-fill-color:transparent;
+  }
+  button {
+    background:var(--vscode-button-background); color:var(--vscode-button-foreground); border:none;
+    padding:5px 12px; cursor:pointer; border-radius:3px; font-size:13px;
+  }
+  button.secondary { background:var(--vscode-button-secondaryBackground); color:var(--vscode-button-secondaryForeground); }
+  button:disabled { opacity:.5; cursor:default; }
+  select.method { width:auto; flex:0 0 auto; font-weight:600; text-transform:uppercase; }
+  #url { flex:1 1 auto; min-width:0; width:auto; }
+  .urlbar button { flex:0 0 auto; }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--tl-border); margin-top:8px; flex-shrink:0; }
+  .tab { padding:6px 12px; cursor:pointer; opacity:.65; border:none; background:none; color:inherit; font-size:13px; border-bottom:2px solid transparent; }
+  .tab.active { opacity:1; border-bottom-color: var(--vscode-focusBorder); font-weight:600; }
+  .tab-count { font-size:10px; vertical-align:super; color:var(--vscode-focusBorder); margin-left:1px; font-weight:600; }
+  .tab-count:empty { display:none; }
+  .pane { display:none; padding-top:8px; }
+  .pane.active { display:block; flex:1; overflow:auto; min-height:0; }
+  table.kv { width:100%; border-collapse:collapse; margin-top:4px; }
+  table.kv td { padding:2px 4px; vertical-align:middle; }
+  table.kv td:first-child { width:28px; }
+  table.kv td:last-child { width:28px; }
+  table.kv input[type=checkbox] { accent-color: var(--vscode-checkbox-background); }
+  table.kv .k { width:32%; } table.kv .v { width:52%; }
+  table.kv input { width:100%; }
+  table.kv.qp .k, table.kv.qp .v { width:47%; }
+  table.kv.qp input[type=text] {
+    background:transparent; border:none; border-bottom:1px solid var(--tl-border); border-radius:0; padding:8px 4px;
+  }
+  table.kv.qp input[type=text]:focus { outline:none; border-bottom-color:var(--vscode-focusBorder); }
+  table.kv.qp input[type=text]::placeholder { opacity:.45; }
+  table.kv.qp .del { opacity:0; }
+  table.kv.qp tr:hover .del, table.kv.qp tr:focus-within .del { opacity:.6; }
+  .del { background:none; border:none; cursor:pointer; opacity:.6; color:inherit; font-size:15px; padding:0 4px; }
+  .del:hover { opacity:1; }
+  h3 { font-size:13px; margin:16px 0 4px; text-transform:uppercase; opacity:.75; letter-spacing:.04em; }
+  h3.section-title { text-transform:none; letter-spacing:0; margin:6px 0 8px; font-weight:500; opacity:.85; font-size:13px; }
+  .badge { padding:1px 7px; border-radius:9px; font-size:11px; font-weight:600; }
+  .st-ok { background:#2d6a35; color:#fff; } .st-warn{background:#8a6d1f;color:#fff;} .st-err{background:#8b3330;color:#fff;}
+  .muted { opacity:.65; font-size:12px; }
+  .resp-head { display:flex; align-items:center; gap:10px; flex-shrink:0; padding:2px 0 6px; font-weight:600; }
+  #resp-empty, #resp-loading { flex:1; }
+  #resp-area { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+  pre.body-view { background:var(--vscode-textCodeBlock-background); padding:10px; overflow:auto; flex:1; min-height:0; border-radius:4px; font-family:var(--vscode-editor-font-family,monospace); font-size:12.5px; white-space:pre-wrap; word-break:break-word; margin:0; }
+  .j-key { color: var(--vscode-debugTokenExpression-name, #9cdcfe) !important; }
+  .j-str { color: var(--vscode-debugTokenExpression-string, #ce9178) !important; }
+  .j-num { color: var(--vscode-debugTokenExpression-number, #b5cea8) !important; }
+  .j-bool, .j-null { color: var(--vscode-debugTokenExpression-boolean, #569cd6) !important; }
+  .j-punct { color: var(--vscode-editorBracketHighlight-foreground1, #d4d4d4) !important; }
+  .j-var { color: var(--vscode-debugTokenExpression-name, #4fc1ff) !important; background: rgba(79,193,255,.14); border-radius:2px; }
+  .x-tag { color: var(--vscode-symbolIcon-classForeground, #4ec9b0) !important; }
+  .x-attr { color: var(--vscode-debugTokenExpression-name, #9cdcfe) !important; }
+  .x-str { color: var(--vscode-debugTokenExpression-string, #ce9178) !important; }
+  .x-comm { color: var(--vscode-descriptionForeground, #6a9955) !important; }
+  .g-kw { color: var(--vscode-debugTokenExpression-boolean, #c586c0) !important; }
+  .g-type { color: var(--vscode-symbolIcon-classForeground, #4ec9b0) !important; }
+  details summary { cursor:pointer; margin-top:8px; opacity:.85; }
+  #resp-meta { display:flex; gap:14px; align-items:center; flex-wrap:wrap; flex-shrink:0; }
+  .spin { display:inline-block; animation: spin 1s linear infinite; }
+  @keyframes spin { from { transform: rotate(0deg);} to { transform: rotate(360deg);} }
+  .hidden { display:none !important; }
+  .subtabs { display:flex; gap:4px; margin:6px 0; flex-shrink:0; }
+  .subtab { font-size:12px; padding:2px 9px; border-radius:10px; background:transparent; color:inherit; border:1px solid var(--tl-border); cursor:pointer; opacity:.7;}
+  .subtab.active { opacity:1; border-color:var(--vscode-focusBorder); }
+  .auth-fields > div { margin:6px 0; }
+  .auth-fields label { display:inline-block; width:130px; opacity:.8; vertical-align:top; }
+  .auth-fields input[type=text], .auth-fields input[type=password], .auth-fields textarea { width:calc(100% - 140px); }
+  .auth-fields .auth-bearer { display:flex; flex-direction:column; gap:6px; align-items:stretch; }
+  .auth-fields .auth-bearer label { width:auto; }
+  .auth-fields .auth-bearer textarea {
+    width:100%; min-height:88px; resize:vertical; line-height:1.4;
+    font-family: var(--vscode-editor-font-family, monospace); font-size:12.5px;
+    white-space:pre-wrap; word-break:break-all;
+  }
+  .test-results { margin-top:8px; }
+  .test-line { padding:2px 0; font-size:13px; }
+  .pass::before { content:'✔ '; color:#4caf50; } .fail::before { content:'✘ '; color:#ef5350; }
+</style>
+</head>
+<body>
+<div class="shell">
+<div class="chrome">
+<div class="urlbar">
+  <select id="protocol" class="secondary" title="Protocol (HTTP free, WS/SSE/gRPC Pro)">
+    <option value="http">HTTP</option>
+    <option value="websocket">WS</option>
+    <option value="sse">SSE</option>
+    <option value="grpc">gRPC</option>
+  </select>
+  <select id="method" class="method"></select>
+  <input type="text" id="url" placeholder="https://api.example.com/path?key={{apiKey}}" spellcheck="false">
+  <button id="send">Send</button>
+  <button id="saveBtn" class="secondary" disabled>Save</button>
+  <div class="layout-switch" role="radiogroup" aria-label="Response position">
+    <button type="button" class="secondary layout-opt${layout === 'bottom' ? ' active' : ''}" data-layout="bottom" aria-pressed="${layout === 'bottom' ? 'true' : 'false'}" title="Response below">Bottom</button>
+    <button type="button" class="secondary layout-opt${layout === 'right' ? ' active' : ''}" data-layout="right" aria-pressed="${layout === 'right' ? 'true' : 'false'}" title="Response to the right">Right</button>
+  </div>
+</div>
+<div class="row muted" style="margin-top:6px">
+  <span id="env-label"></span>
+  <span id="dirty-hint"></span>
+</div>
+</div>
+
+<div class="workspace" id="workspace" data-layout="${layout}">
+<div class="req-pane" id="req-pane">
+
+<div class="tabs">
+  <button class="tab active" data-pane="query">Query <span class="tab-count" id="count-query"></span></button>
+  <button class="tab" data-pane="headers">Headers <span class="tab-count" id="count-headers"></span></button>
+  <button class="tab" data-pane="body">Body</button>
+  <button class="tab" data-pane="protocol">Protocol</button>
+  <button class="tab" data-pane="auth">Auth</button>
+  <button class="tab" data-pane="scripts">Scripts</button>
+</div>
+
+<div class="pane active" id="pane-query">
+  <h3 class="section-title">Query Parameters</h3>
+  <table class="kv qp" id="qp-table"><tbody></tbody></table>
+  <div class="row" style="margin-top:6px">
+    <span class="muted">Use {{variable}} syntax anywhere.</span>
+  </div>
+</div>
+
+<div class="pane" id="pane-headers">
+  <table class="kv" id="h-table"><tbody></tbody></table>
+  <div class="row" style="margin-top:6px">
+    <button class="secondary add-kv" data-target="h">Add Header</button>
+    <button class="secondary" id="hide-defaults">Toggle common defaults</button>
+  </div>
+</div>
+
+<div class="pane" id="pane-body">
+  <div class="row" style="margin-bottom:8px">
+    <select id="body-mode">
+      <option value="none">None</option>
+      <option value="json">JSON</option>
+      <option value="text">Text</option>
+      <option value="xml">XML</option>
+      <option value="form">Form URL Encoded</option>
+      <option value="binary">Binary File</option>
+      <option value="graphql">GraphQL</option>
+    </select>
+  </div>
+  <div id="body-none" class="body-editor muted">This request has no body.</div>
+  <div id="body-json-wrap" class="body-editor code-editor hidden">
+    <pre class="code-hl" id="body-json-hl" aria-hidden="true"></pre>
+    <textarea id="body-json" class="code-input" spellcheck="false" placeholder='{"key": "{{value}}"}'></textarea>
+  </div>
+  <textarea id="body-text" class="body-editor code hidden" spellcheck="false"></textarea>
+  <div id="body-xml-wrap" class="body-editor code-editor hidden">
+    <pre class="code-hl" id="body-xml-hl" aria-hidden="true"></pre>
+    <textarea id="body-xml" class="code-input" spellcheck="false" placeholder="<root>{{value}}</root>"></textarea>
+  </div>
+  <div id="body-form-wrap" class="body-editor hidden">
+    <table class="kv" id="form-table"><tbody></tbody></table>
+    <div class="row" style="margin-top:6px"><button class="secondary add-kv" data-target="form">Add Field</button></div>
+  </div>
+  <div id="body-binary-wrap" class="body-editor hidden row">
+    <input type="text" id="binary-path" placeholder="/absolute/path/to/file" style="flex:1">
+    <button id="pick-file" class="secondary">Browse…</button>
+  </div>
+  <div id="body-graphql-wrap" class="body-editor code-editor hidden">
+    <pre class="code-hl" id="body-graphql-hl" aria-hidden="true"></pre>
+    <textarea id="body-graphql" class="code-input" spellcheck="false" placeholder='{ "query": "query { users { id name } }", "variables": {} }'></textarea>
+  </div>
+</div>
+
+<div class="pane" id="pane-protocol">
+  <div id="proto-lock" class="hidden" style="margin-bottom:8px">
+    <span class="muted">WebSocket / SSE / gRPC are Thunder Pro Pro features.</span>
+    <button class="secondary" id="proto-activate" style="margin-left:8px">Activate Pro</button>
+  </div>
+  <div data-proto="websocket" class="hidden">
+    <h3 class="section-title">WebSocket</h3>
+    <div class="auth-fields">
+      <div><label>Subprotocols</label><input type="text" id="ws-subprotocols" placeholder="comma, separated"></div>
+      <div><label>Close after (ms)</label><input type="text" id="ws-close-ms" placeholder="5000"></div>
+      <div><label>Max messages</label><input type="text" id="ws-max" placeholder="100"></div>
+    </div>
+    <h3 class="section-title">Messages to send (one per line, {{vars}} allowed)</h3>
+    <textarea id="ws-messages" class="body-editor code" spellcheck="false" rows="6" placeholder='{"hello":"world"}'></textarea>
+  </div>
+  <div data-proto="sse" class="hidden">
+    <h3 class="section-title">Server-Sent Events</h3>
+    <div class="auth-fields">
+      <div><label>Event types</label><input type="text" id="sse-types" placeholder="comma, separated (empty = all)"></div>
+      <div><label>Read for (ms)</label><input type="text" id="sse-ms" placeholder="10000"></div>
+      <div><label>Max events</label><input type="text" id="sse-max" placeholder="200"></div>
+      <div><label>Last-Event-ID</label><input type="text" id="sse-last-id" placeholder="optional"></div>
+    </div>
+  </div>
+  <div data-proto="grpc" class="hidden">
+    <h3 class="section-title">gRPC (unary)</h3>
+    <div class="auth-fields">
+      <div><label>Proto file</label><input type="text" id="grpc-proto" placeholder="/abs/path/service.proto"></div>
+      <div><label>Service</label><input type="text" id="grpc-service" placeholder="helloworld.Greeter"></div>
+      <div><label>Method</label><input type="text" id="grpc-method" placeholder="SayHello"></div>
+      <div><label>TLS</label><input type="checkbox" id="grpc-tls"></div>
+    </div>
+    <h3 class="section-title">Message JSON ({{vars}} allowed)</h3>
+    <textarea id="grpc-message" class="body-editor code" spellcheck="false" rows="6" placeholder='{"name":"world"}'></textarea>
+    <h3 class="section-title">Metadata</h3>
+    <table class="kv" id="grpc-meta-table"><tbody></tbody></table>
+    <div class="row" style="margin-top:6px"><button class="secondary add-kv" data-target="grpc-meta">Add Metadata</button></div>
+  </div>
+  <div data-proto="http">
+    <span class="muted">Plain HTTP — no extra protocol settings. Query, headers, body and auth tabs apply.</span>
+  </div>
+</div>
+
+<div class="pane" id="pane-auth">
+  <div class="row" style="margin-bottom:8px">
+    <select id="auth-type">
+      <option value="none">No Auth</option>
+      <option value="basic">Basic Auth</option>
+      <option value="bearer">Bearer Token</option>
+      <option value="oauth2">OAuth 2</option>
+      <option value="hawk">Hawk</option>
+      <option value="digest">Digest</option>
+      <option value="ntlm">NTLM</option>
+    </select>
+  </div>
+  <div class="auth-fields">
+    <div data-auth="basic" class="hidden">
+      <label>Username</label><input type="text" id="auth-basic-user" autocomplete="off"><br>
+      <label>Password</label><input type="password" id="auth-basic-pass" autocomplete="off">
+    </div>
+    <div data-auth="bearer" class="hidden auth-bearer">
+      <label for="auth-bearer-token">Token</label>
+      <textarea id="auth-bearer-token" rows="4" autocomplete="off" spellcheck="false" placeholder="Paste a token (line breaks are ignored when sending)"></textarea>
+    </div>
+    <div data-auth="oauth2" class="hidden">
+      <label>Grant Type</label>
+      <select id="oa-grant">
+        <option value="authorization_code">Authorization Code</option>
+        <option value="client_credentials">Client Credentials</option>
+        <option value="password">Password</option>
+      </select><br>
+      <label>Auth URL</label><input type="text" id="oa-auth-url"><br>
+      <label>Token URL</label><input type="text" id="oa-token-url"><br>
+      <label>Client ID</label><input type="text" id="oa-client-id"><br>
+      <label>Client Secret</label><input type="password" id="oa-client-secret"><br>
+      <label>Scope</label><input type="text" id="oa-scope"><br>
+      <label>Username (pw)</label><input type="text" id="oa-username"><br>
+      <label>Password (pw)</label><input type="password" id="oa-password"><br>
+      <button id="get-token" class="secondary" style="margin-top:6px">Get New Access Token</button>
+      <div class="muted" id="token-status"></div>
+    </div>
+    <div data-auth="hawk" class="hidden">
+      <label>Auth ID</label><input type="text" id="hawk-id"><br>
+      <label>Auth Key</label><input type="password" id="hawk-key"><br>
+      <label>Algorithm</label>
+      <select id="hawk-alg"><option value="sha256">sha256</option><option value="sha1">sha1</option></select><br>
+      <label>User (ext)</label><input type="text" id="hawk-user">
+    </div>
+    <div data-auth="digest" class="hidden">
+      <label>Username</label><input type="text" id="digest-user"><br>
+      <label>Password</label><input type="password" id="digest-pass">
+    </div>
+    <div data-auth="ntlm" class="hidden">
+      <label>Username</label><input type="text" id="ntlm-user"><br>
+      <label>Password</label><input type="password" id="ntlm-pass"><br>
+      <label>Domain</label><input type="text" id="ntlm-domain"><br>
+      <label>Workstation</label><input type="text" id="ntlm-ws">
+    </div>
+  </div>
+</div>
+
+<div class="pane" id="pane-scripts">
+  <h3>Pre-request <span class="muted">(runs before send — pm.environment.set('token', …) etc.)</span></h3>
+  <textarea id="script-pre" class="code" spellcheck="false" placeholder="// pm.environment.set('ts', Date.now());"></textarea>
+  <h3>Tests <span class="muted">(pm.response / pm.expect available)</span></h3>
+  <textarea id="script-test" class="code" spellcheck="false" placeholder="pm.test('status is 200', () => pm.response.to.have.status(200));"></textarea>
+</div>
+</div>
+
+<div class="splitter" id="splitter" role="separator" aria-orientation="${layout === 'right' ? 'vertical' : 'horizontal'}" title="Drag to resize"></div>
+
+<div class="resp-pane" id="resp-pane">
+  <div class="resp-head">Response <span id="resp-badge"></span>
+    <span style="flex:1"></span>
+    <button class="secondary hidden" id="ai-explain" title="AI: explain this response (Pro)">✨ Explain</button>
+    <button class="secondary hidden" id="ai-tests" title="AI: generate tests for this response (Pro)">✨ Gen tests</button>
+  </div>
+  <div id="resp-empty" class="muted">Press <b>Send</b> to get a response.</div>
+  <div id="resp-loading" class="hidden muted"><span class="spin">◌</span> Sending…</div>
+  <div id="resp-area" class="hidden">
+    <div id="resp-meta"></div>
+    <div class="subtabs">
+      <button class="subtab active" data-rv="pretty">Pretty</button>
+      <button class="subtab" data-rv="raw">Raw</button>
+      <button class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
+      <button class="subtab" data-rv="timeline">Timeline</button>
+    </div>
+    <pre class="body-view" id="rv-body"></pre>
+    <pre class="body-view hidden" id="rv-raw"></pre>
+    <pre class="body-view hidden" id="rv-headers"></pre>
+    <pre class="body-view hidden" id="rv-timeline"></pre>
+    <details><summary>Tests results</summary><div class="test-results" id="test-results"></div></details>
+  </div>
+</div>
+</div>
+</div>
+
+<script nonce="${nonce}">
+  const vscode = acquireVsCodeApi();
+  const $ = (id) => document.getElementById(id);
+  let currentRequest = null;
+  let lastResponse = null;
+  let currentLicense = { tier: 'free' };
+  function isProLic() { return currentLicense.tier === 'pro' || currentLicense.tier === 'trial'; }
+
+  // ---------- helpers ----------
+  function kvPlaceholders(tbodyId) {
+    if (tbodyId === 'qp-table') return { key: 'parameter', value: 'value' };
+    if (tbodyId === 'h-table') return { key: 'header', value: 'value' };
+    return { key: 'name', value: 'value' };
+  }
+  function kvHost(id) {
+    const el = $(id);
+    return el.querySelector('tbody') || el;
+  }
+  function kvTable(tbodyId, rows) {
+    const tb = kvHost(tbodyId);
+    tb.innerHTML = '';
+    for (const row of rows) tb.appendChild(kvRow(tbodyId, row));
+    if (tbodyId === 'qp-table') ensureTrailingBlank(tbodyId);
+  }
+  function kvRow(tbodyId, row) {
+    const ph = kvPlaceholders(tbodyId);
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td><input type="checkbox" class="kv-on"' + (row.enabled !== false ? ' checked' : '') + '></td>' +
+      '<td class="k"><input type="text" class="kv-key" placeholder="' + ph.key + '" value=""></td>' +
+      '<td class="v"><input type="text" class="kv-val" placeholder="' + ph.value + '" value=""></td>' +
+      '<td><button class="del" title="remove">✕</button></td>';
+    tr.querySelector('.kv-key').value = row.key || '';
+    tr.querySelector('.kv-val').value = row.value || '';
+    tr.querySelector('.del').onclick = () => {
+      tr.remove();
+      if (tbodyId === 'qp-table') ensureTrailingBlank(tbodyId);
+      markDirty();
+    };
+    for (const inp of tr.querySelectorAll('input')) {
+      inp.addEventListener('input', () => {
+        if (tbodyId === 'qp-table') ensureTrailingBlank(tbodyId);
+        markDirty();
+      });
+      inp.addEventListener('change', markDirty);
+    }
+    return tr;
+  }
+  function ensureTrailingBlank(tbodyId) {
+    const host = kvHost(tbodyId);
+    const rows = host.querySelectorAll('tr');
+    const last = rows[rows.length - 1];
+    const empty = last && !last.querySelector('.kv-key').value.trim() && !last.querySelector('.kv-val').value.trim();
+    if (!empty) host.appendChild(kvRow(tbodyId, { key: '', value: '' }));
+  }
+  function readKv(tbodyId) {
+    return Array.from(kvHost(tbodyId).querySelectorAll('tr')).map(tr => ({
+      key: tr.querySelector('.kv-key').value,
+      value: tr.querySelector('.kv-val').value,
+      enabled: tr.querySelector('.kv-on').checked
+    })).filter(r => r.key.trim() !== '');
+  }
+  function updateTabCounts() {
+    const nq = readKv('qp-table').length;
+    const nh = readKv('h-table').length;
+    $('count-query').textContent = nq ? String(nq) : '';
+    $('count-headers').textContent = nh ? String(nh) : '';
+  }
+  function collect() {
+    const mode = $('body-mode').value;
+    const protocol = $('protocol').value || 'http';
+    const req = {
+      ...currentRequest,
+      method: $('method').value,
+      protocol: protocol,
+      url: $('url').value,
+      queryParams: readKv('qp-table'),
+      headers: readKv('h-table'),
+      body: {
+        mode,
+        text: mode === 'json' ? $('body-json').value : mode === 'text' ? $('body-text').value :
+              mode === 'xml' ? $('body-xml').value : mode === 'graphql' ? $('body-graphql').value : undefined,
+        form: mode === 'form' ? readKv('form-table') : undefined,
+        binaryPath: mode === 'binary' ? $('binary-path').value : undefined
+      },
+      auth: collectAuth(),
+      ws: collectWs(),
+      sse: collectSse(),
+      grpc: collectGrpc(),
+      scripts: {
+        preRequest: $('script-pre').value.trim() ? [{ code: $('script-pre').value }] : [],
+        test: $('script-test').value.trim() ? [{ code: $('script-test').value }] : []
+      }
+    };
+    if (mode === 'none') req.body = { mode: 'none' };
+    return req;
+  }
+  function collectAuth() {
+    const t = $('auth-type').value;
+    if (t === 'none') return { type: 'none' };
+    if (t === 'basic') return { type: 'basic', basic: { username: $('auth-basic-user').value, password: $('auth-basic-pass').value } };
+    if (t === 'bearer') return { type: 'bearer', bearer: { token: $('auth-bearer-token').value } };
+    if (t === 'hawk') return { type: 'hawk', hawk: { authId: $('hawk-id').value, authKey: $('hawk-key').value, algorithm: $('hawk-alg') ? $('hawk-alg').value : 'sha256', user: $('hawk-user').value } };
+    if (t === 'digest') return { type: 'digest', digest: { username: $('digest-user').value, password: $('digest-pass').value } };
+    if (t === 'ntlm') return { type: 'ntlm', ntlm: { username: $('ntlm-user').value, password: $('ntlm-pass').value, domain: $('ntlm-domain').value, workstation: $('ntlm-ws').value } };
+    if (t === 'oauth2') return {
+      type: 'oauth2',
+      oauth2: {
+        grantType: $('oa-grant').value,
+        authorizationUrl: $('oa-auth-url').value,
+        accessTokenUrl: $('oa-token-url').value,
+        clientId: $('oa-client-id').value,
+        clientSecret: $('oa-client-secret').value,
+        scope: $('oa-scope').value,
+        username: $('oa-username').value,
+        password: $('oa-password').value
+      },
+      savedToken: window.__lastToken || ''
+    };
+    return { type: 'none' };
+  }
+  function csvVal(id) {
+    return $(id).value.split(',').map(s => s.trim()).filter(Boolean);
+  }
+  function numVal(id) {
+    const n = Number($(id).value);
+    return $(id).value.trim() === '' || !Number.isFinite(n) ? undefined : n;
+  }
+  function collectWs() {
+    return {
+      subprotocols: csvVal('ws-subprotocols'),
+      messages: $('ws-messages').value.split('\n').map(s => s).filter(s => s.trim() !== ''),
+      closeAfterMs: numVal('ws-close-ms'),
+      maxMessages: numVal('ws-max')
+    };
+  }
+  function collectSse() {
+    return {
+      eventTypes: csvVal('sse-types'),
+      readDurationMs: numVal('sse-ms'),
+      maxEvents: numVal('sse-max'),
+      lastEventId: $('sse-last-id').value
+    };
+  }
+  function collectGrpc() {
+    return {
+      protoPath: $('grpc-proto').value,
+      service: $('grpc-service').value,
+      method: $('grpc-method').value,
+      messageJson: $('grpc-message').value,
+      metadata: readKv('grpc-meta-table'),
+      tls: $('grpc-tls').checked
+    };
+  }
+  function syncProtocolEditors() {
+    const p = $('protocol').value || 'http';
+    document.querySelectorAll('[data-proto]').forEach(d => {
+      d.classList.toggle('hidden', d.dataset.proto !== p);
+    });
+    // HTTP-only controls stay visible but method is meaningless off-HTTP
+    $('method').disabled = p !== 'http';
+    const lock = $('proto-lock');
+    if (lock) lock.classList.toggle('hidden', p === 'http' || isProLic());
+    const placeholders = {
+      http: 'https://api.example.com/path?key={{apiKey}}',
+      websocket: 'ws://localhost:8080/socket',
+      sse: 'https://api.example.com/events',
+      grpc: 'localhost:50051'
+    };
+    $('url').placeholder = placeholders[p] || placeholders.http;
+  }
+  function syncAiButtons() {
+    const show = isProLic() && !!lastResponse && !lastResponse.error && !!lastResponse.response;
+    $('ai-explain').classList.toggle('hidden', !show);
+    $('ai-tests').classList.toggle('hidden', !show);
+  }
+  function loadProtocol(req) {
+    $('protocol').value = req.protocol || 'http';
+    const ws = req.ws || {};
+    $('ws-subprotocols').value = (ws.subprotocols || []).join(', ');
+    $('ws-messages').value = (ws.messages || []).join('\n');
+    $('ws-close-ms').value = ws.closeAfterMs != null ? String(ws.closeAfterMs) : '';
+    $('ws-max').value = ws.maxMessages != null ? String(ws.maxMessages) : '';
+    const sse = req.sse || {};
+    $('sse-types').value = (sse.eventTypes || []).join(', ');
+    $('sse-ms').value = sse.readDurationMs != null ? String(sse.readDurationMs) : '';
+    $('sse-max').value = sse.maxEvents != null ? String(sse.maxEvents) : '';
+    $('sse-last-id').value = sse.lastEventId || '';
+    const g = req.grpc || {};
+    $('grpc-proto').value = g.protoPath || '';
+    $('grpc-service').value = g.service || '';
+    $('grpc-method').value = g.method || '';
+    $('grpc-message').value = g.messageJson || '';
+    $('grpc-tls').checked = !!g.tls;
+    kvTable('grpc-meta-table', g.metadata || []);
+    syncProtocolEditors();
+  }
+
+  // ---------- wiring ----------
+  const METHODS = ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','TRACE'];
+  for (const m of METHODS) {
+    const o = document.createElement('option'); o.value = m; o.textContent = m; $('method').appendChild(o);
+  }
+
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.pane').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    $('pane-' + t.dataset.pane).classList.add('active');
+    if (t.dataset.pane === 'body') refreshCodeEditors();
+  }));
+  document.querySelectorAll('.add-kv').forEach(b => b.addEventListener('click', () => {
+    const t = b.dataset.target;
+    const target = t === 'qp' ? 'qp-table' : t === 'h' ? 'h-table' : t === 'grpc-meta' ? 'grpc-meta-table' : 'form-table';
+    kvRowInto(target);
+    markDirty();
+  }));
+  function kvRowInto(target){ kvHost(target).appendChild(kvRow(target, {key:'',value:''})); }
+
+  $('method').addEventListener('change', markDirty);
+  $('protocol').addEventListener('change', () => { syncProtocolEditors(); markDirty(); });
+  $('url').addEventListener('input', markDirty);
+  ['body-mode','auth-type'].forEach(id => $(id).addEventListener('change', markDirty));
+  $('body-mode').addEventListener('change', syncBodyEditors);
+  $('auth-type').addEventListener('change', syncAuthEditors);
+  ['script-pre','script-test'].forEach(id => $(id).addEventListener('input', markDirty));
+  for (const id of ['body-json','body-text','body-xml','body-graphql']) $(id).addEventListener('input', markDirty);
+  for (const id of ['ws-subprotocols','ws-messages','ws-close-ms','ws-max','sse-types','sse-ms','sse-max','sse-last-id','grpc-proto','grpc-service','grpc-method','grpc-message']) {
+    $(id).addEventListener('input', markDirty);
+  }
+  $('grpc-tls').addEventListener('change', markDirty);
+  $('proto-activate').addEventListener('click', () => vscode.postMessage({ type: 'activate-license' }));
+  $('ai-explain').addEventListener('click', () => vscode.postMessage({ type: 'ai-explain' }));
+  $('ai-tests').addEventListener('click', () => vscode.postMessage({ type: 'ai-gen-tests' }));
+  $('binary-path').addEventListener('input', markDirty);
+  $('auth-bearer-token').addEventListener('input', markDirty);
+  $('oa-grant').addEventListener('change', syncOauthGrant);
+
+  $('send').addEventListener('click', () => {
+    vscode.postMessage({ type: 'send', request: collect() });
+    showSending();
+  });
+  $('saveBtn').addEventListener('click', async () => {
+    vscode.postMessage({ type: 'save', request: collect() });
+    $('saveBtn').disabled = true;
+    $('dirty-hint').textContent = '';
+  });
+  $('pick-file').addEventListener('click', () => vscode.postMessage({ type: 'pick-file' }));
+  $('get-token').addEventListener('click', () => {
+    $('token-status').textContent = 'Requesting token…';
+    vscode.postMessage({ type: 'get-oauth2-token', oauth2: collect().auth.oauth2 });
+  });
+
+  function markDirty() {
+    if (!$('saveBtn')) return;
+    $('saveBtn').disabled = false;
+    $('dirty-hint').textContent = 'unsaved changes';
+    updateTabCounts();
+  }
+  function syncBodyEditors() {
+    const m = $('body-mode').value;
+    for (const el of document.querySelectorAll('.body-editor')) el.classList.add('hidden');
+    const map = { none:'body-none', json:'body-json-wrap', text:'body-text', xml:'body-xml-wrap', form:'body-form-wrap', binary:'body-binary-wrap', graphql:'body-graphql-wrap' };
+    $(map[m]).classList.remove('hidden');
+    refreshCodeEditors();
+  }
+  function syncAuthEditors() {
+    const t = $('auth-type').value;
+    document.querySelectorAll('[data-auth]').forEach(d => d.classList.toggle('hidden', d.dataset.auth !== t));
+  }
+  function syncOauthGrant() {
+    // nothing dynamic yet; kept for future conditional fields
+  }
+
+  function loadRequest(req) {
+    currentRequest = req;
+    $('method').value = req.method || 'GET';
+    $('url').value = req.url || '';
+    loadProtocol(req);
+    kvTable('qp-table', req.queryParams || parseQueryFromUrl(req.url || ''));
+    kvTable('h-table', req.headers || []);
+    const b = req.body || { mode: 'none' };
+    $('body-mode').value = b.mode || 'none';
+    $('body-json').value = b.mode === 'json' ? (b.text || '') : (b.mode === 'graphql' && !req._gqLoaded ? '' : '');
+    $('body-text').value = b.mode === 'text' ? (b.text || '') : '';
+    $('body-xml').value = b.mode === 'xml' ? (b.text || '') : '';
+    $('body-graphql').value = b.mode === 'graphql' ? (b.text || '') : '';
+    if (b.mode === 'binary') $('binary-path').value = b.binaryPath || '';
+    kvTable('form-table', b.mode === 'form' ? (b.form || []) : []);
+    syncBodyEditors();
+    loadAuth(req.auth);
+    $('script-pre').value = (req.scripts?.preRequest || []).map(s => s.code).join('\\n');
+    $('script-test').value = (req.scripts?.test || []).map(s => s.code).join('\\n');
+    $('saveBtn').disabled = true;
+    $('dirty-hint').textContent = '';
+    updateTabCounts();
+    refreshCodeEditors();
+  }
+  function parseQueryFromUrl(url) {
+    const i = url.indexOf('?');
+    if (i < 0) return [];
+    const out = [];
+    for (const [k, v] of new URLSearchParams(url.slice(i + 1))) out.push({ key: k, value: v, enabled: true });
+    return out;
+  }
+  function loadAuth(auth) {
+    const a = auth || { type: 'none' };
+    $('auth-type').value = a.type || 'none';
+    if (a.basic) { $('auth-basic-user').value = a.basic.username || ''; $('auth-basic-pass').value = a.basic.password || ''; }
+    if (a.bearer) $('auth-bearer-token').value = a.bearer.token || '';
+    if (a.hawk) { $('hawk-id').value = a.hawk.authId || ''; $('hawk-key').value = a.hawk.authKey || ''; $('hawk-alg').value = a.hawk.algorithm || 'sha256'; $('hawk-user').value = a.hawk.user || ''; }
+    if (a.digest) { $('digest-user').value = a.digest.username || ''; $('digest-pass').value = a.digest.password || ''; }
+    if (a.ntlm) { $('ntlm-user').value = a.ntlm.username || ''; $('ntlm-pass').value = a.ntlm.password || ''; $('ntlm-domain').value = a.ntlm.domain || ''; $('ntlm-ws').value = a.ntlm.workstation || ''; }
+    if (a.oauth2) {
+      const o = a.oauth2;
+      $('oa-grant').value = o.grantType || 'client_credentials';
+      $('oa-auth-url').value = o.authorizationUrl || '';
+      $('oa-token-url').value = o.accessTokenUrl || '';
+      $('oa-client-id').value = o.clientId || '';
+      $('oa-client-secret').value = o.clientSecret || '';
+      $('oa-scope').value = o.scope || '';
+      $('oa-username').value = o.username || '';
+      $('oa-password').value = o.password || '';
+    }
+    syncAuthEditors();
+  }
+
+  // ---------- response rendering ----------
+  function showSending() {
+    $('resp-empty').classList.add('hidden');
+    $('resp-area').classList.add('hidden');
+    $('resp-loading').classList.remove('hidden');
+  }
+  function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function prettyJson(text){
+    try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return null; }
+  }
+  function highlightVars(html) {
+    return html.replace(/\{\{[^}]*\}\}/g, '<span class="j-var">$&</span>');
+  }
+  function isIdentChar(ch) {
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-' || ch === '.' || ch === ':';
+  }
+  function takeString(s, i) {
+    const q = s[i];
+    let j = i + 1;
+    while (j < s.length) {
+      if (s[j] === '\\\\') { j += 2; continue; }
+      if (s[j] === q) { j++; break; }
+      j++;
+    }
+    return j;
+  }
+  function takeNumber(s, i) {
+    let j = i + 1;
+    while (j < s.length) {
+      const d = s[j];
+      if ((d >= '0' && d <= '9') || d === '.' || d === 'e' || d === 'E' || d === '+' || d === '-') j++;
+      else break;
+    }
+    return j;
+  }
+  function highlightJson(json) {
+    if (json.length > 500000) return highlightVars(esc(json));
+    const s = json;
+    let i = 0;
+    let out = '';
+    function identEnd(n) {
+      const ch = s[i + n];
+      return !ch || !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '_');
+    }
+    while (i < s.length) {
+      const c = s[i];
+      if (c === '"') {
+        const j = takeString(s, i);
+        const token = highlightVars(esc(s.slice(i, j)));
+        let k = j;
+        while (k < s.length && (s[k] === ' ' || s[k] === '\\n' || s[k] === '\\r' || s[k] === '\\t')) k++;
+        if (s[k] === ':') out += '<span class="j-key">' + token + '</span>';
+        else out += '<span class="j-str">' + token + '</span>';
+        i = j;
+        continue;
+      }
+      if (c === '-' || (c >= '0' && c <= '9')) {
+        const j = takeNumber(s, i);
+        out += '<span class="j-num">' + esc(s.slice(i, j)) + '</span>';
+        i = j;
+        continue;
+      }
+      if (c === 't' && s.startsWith('true', i) && identEnd(4)) {
+        out += '<span class="j-bool">true</span>'; i += 4; continue;
+      }
+      if (c === 'f' && s.startsWith('false', i) && identEnd(5)) {
+        out += '<span class="j-bool">false</span>'; i += 5; continue;
+      }
+      if (c === 'n' && s.startsWith('null', i) && identEnd(4)) {
+        out += '<span class="j-null">null</span>'; i += 4; continue;
+      }
+      if (c === '{' || c === '}' || c === '[' || c === ']' || c === ':' || c === ',') {
+        out += '<span class="j-punct">' + c + '</span>';
+        i++;
+        continue;
+      }
+      out += highlightVars(esc(c));
+      i++;
+    }
+    return out;
+  }
+  function highlightXml(xml) {
+    if (xml.length > 500000) return highlightVars(esc(xml));
+    const s = xml;
+    let i = 0;
+    let out = '';
+    while (i < s.length) {
+      if (s.startsWith('<!--', i)) {
+        let j = s.indexOf('-->', i + 4);
+        if (j < 0) j = s.length; else j += 3;
+        out += '<span class="x-comm">' + esc(s.slice(i, j)) + '</span>';
+        i = j;
+        continue;
+      }
+      if (s.startsWith('<![CDATA[', i)) {
+        let j = s.indexOf(']]>', i + 9);
+        if (j < 0) j = s.length; else j += 3;
+        out += '<span class="x-comm">' + esc(s.slice(i, j)) + '</span>';
+        i = j;
+        continue;
+      }
+      if (s[i] === '<') {
+        let j = i + 1;
+        let buf = '<span class="x-tag">' + esc('<');
+        if (s[j] === '/' || s[j] === '?' || s[j] === '!') { buf += esc(s[j]); j++; }
+        const nameStart = j;
+        while (j < s.length && isIdentChar(s[j])) j++;
+        buf += esc(s.slice(nameStart, j)) + '</span>';
+        while (j < s.length && s[j] !== '>') {
+          if (s[j] === '/' && s[j + 1] === '>') break;
+          if (s[j] === '"' || s[j] === "'") {
+            const k = takeString(s, j);
+            buf += '<span class="x-str">' + highlightVars(esc(s.slice(j, k))) + '</span>';
+            j = k;
+            continue;
+          }
+          if ((s[j] >= 'A' && s[j] <= 'Z') || (s[j] >= 'a' && s[j] <= 'z') || s[j] === '_') {
+            const a0 = j;
+            while (j < s.length && isIdentChar(s[j])) j++;
+            buf += '<span class="x-attr">' + esc(s.slice(a0, j)) + '</span>';
+            continue;
+          }
+          buf += esc(s[j]);
+          j++;
+        }
+        if (s[j] === '/' && s[j + 1] === '>') { buf += '<span class="x-tag">' + esc('/>') + '</span>'; j += 2; }
+        else if (s[j] === '>') { buf += '<span class="x-tag">' + esc('>') + '</span>'; j++; }
+        out += buf;
+        i = j;
+        continue;
+      }
+      let j = i + 1;
+      while (j < s.length && s[j] !== '<') j++;
+      out += highlightVars(esc(s.slice(i, j)));
+      i = j;
+    }
+    return out;
+  }
+  function highlightGraphql(src) {
+    if (src.length > 500000) return highlightVars(esc(src));
+    let t = 0;
+    while (t < src.length && (src[t] === ' ' || src[t] === '\\n' || src[t] === '\\r' || src[t] === '\\t')) t++;
+    if (src[t] === '{' || src[t] === '[') return highlightJson(src);
+    const kw = { query:1, mutation:1, subscription:1, fragment:1, on:1, true:1, false:1, null:1 };
+    const s = src;
+    let i = 0;
+    let out = '';
+    while (i < s.length) {
+      const c = s[i];
+      if (c === '#') {
+        let j = i + 1;
+        while (j < s.length && s[j] !== '\\n') j++;
+        out += '<span class="x-comm">' + esc(s.slice(i, j)) + '</span>';
+        i = j;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        const j = takeString(s, i);
+        out += '<span class="j-str">' + highlightVars(esc(s.slice(i, j))) + '</span>';
+        i = j;
+        continue;
+      }
+      if (c === '-' || (c >= '0' && c <= '9')) {
+        const j = takeNumber(s, i);
+        out += '<span class="j-num">' + esc(s.slice(i, j)) + '</span>';
+        i = j;
+        continue;
+      }
+      if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_') {
+        let j = i + 1;
+        while (j < s.length && isIdentChar(s[j])) j++;
+        const word = s.slice(i, j);
+        if (kw[word]) out += '<span class="g-kw">' + esc(word) + '</span>';
+        else if (c >= 'A' && c <= 'Z') out += '<span class="g-type">' + esc(word) + '</span>';
+        else out += highlightVars(esc(word));
+        i = j;
+        continue;
+      }
+      if (c === '{' || c === '}' || c === '(' || c === ')' || c === '[' || c === ']' || c === ':' || c === ',') {
+        out += '<span class="j-punct">' + c + '</span>';
+        i++;
+        continue;
+      }
+      out += highlightVars(esc(c));
+      i++;
+    }
+    return out;
+  }
+  const codeEditors = [
+    { id: 'body-json', highlight: highlightJson },
+    { id: 'body-xml', highlight: highlightXml },
+    { id: 'body-graphql', highlight: highlightGraphql }
+  ];
+  function paintCodeEditor(ed) {
+    const ta = $(ed.id);
+    const hl = $(ed.id + '-hl');
+    if (!ta || !hl) return;
+    const v = ta.value;
+    hl.innerHTML = v ? (ed.highlight(v) + '\\n') : '';
+    hl.style.transform = 'translate(' + (-ta.scrollLeft) + 'px,' + (-ta.scrollTop) + 'px)';
+  }
+  function refreshCodeEditors() {
+    for (const ed of codeEditors) paintCodeEditor(ed);
+    requestAnimationFrame(function () {
+      for (const ed of codeEditors) paintCodeEditor(ed);
+    });
+  }
+  function bindCodeEditors() {
+    for (const ed of codeEditors) {
+      const ta = $(ed.id);
+      if (!ta) continue;
+      ta.addEventListener('input', () => paintCodeEditor(ed));
+      ta.addEventListener('scroll', () => {
+        const hl = $(ed.id + '-hl');
+        if (hl) hl.style.transform = 'translate(' + (-ta.scrollLeft) + 'px,' + (-ta.scrollTop) + 'px)';
+      });
+      ta.addEventListener('keydown', function (e) {
+        if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const ins = '  ';
+        ta.value = ta.value.slice(0, start) + ins + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + ins.length;
+        paintCodeEditor(ed);
+        markDirty();
+      });
+    }
+  }
+  bindCodeEditors();
+  function renderResponse(payload) {
+    lastResponse = payload;
+    syncAiButtons();
+    $('resp-loading').classList.add('hidden');
+    if (payload.error) {
+      $('resp-empty').classList.remove('hidden');
+      $('resp-empty').innerHTML = '<span style="color:#ef5350">✘ ' + esc(payload.error) + '</span>';
+      $('resp-badge').textContent = '';
+      return;
+    }
+    const r = payload.response;
+    $('resp-empty').classList.add('hidden');
+    $('resp-area').classList.remove('hidden');
+    const cls = r.status < 300 ? 'st-ok' : r.status < 400 ? 'st-warn' : 'st-err';
+    $('resp-meta').innerHTML =
+      '<span class="badge ' + cls + '">' + r.status + ' ' + esc((r.statusText||'').slice(0,24)) + '</span>' +
+      '<span class="muted">' + r.timeMs + ' ms</span>' +
+      '<span class="muted">' + fmtSize(r.sizeBytes) + '</span>';
+    $('hdr-count').textContent = Object.keys(r.headers).length;
+    const pj = prettyJson(r.bodyText);
+    if (pj !== null) $('rv-body').innerHTML = highlightJson(pj);
+    else if (/^\\s*</.test(r.bodyText || '')) $('rv-body').innerHTML = highlightXml(r.bodyText);
+    else $('rv-body').textContent = r.bodyText;
+    $('rv-raw').textContent = r.bodyText;
+    $('rv-headers').textContent = Object.entries(r.headers).map(([k,v]) => k + ': ' + v).join('\\n');
+    $('rv-timeline').textContent = (payload.timeline || []).map(t => t.label.padEnd(12) + String(t.ms).padStart(6) + ' ms').join('\\n');
+    const tr = $('test-results');
+    tr.innerHTML = '';
+    for (const t of (payload.tests || [])) {
+      const d = document.createElement('div');
+      d.className = 'test-line ' + (t.pass ? 'pass' : 'fail');
+      d.textContent = t.name + (t.error ? ' — ' + t.error : '');
+      tr.appendChild(d);
+    }
+    if (!(payload.tests || []).length) tr.innerHTML = '<span class="muted">no tests ran</span>';
+    $('resp-badge').textContent = '· ' + r.status;
+  }
+  function fmtSize(n){
+    if (n == null) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n/1024).toFixed(1) + ' KB';
+    return (n/1048576).toFixed(2) + ' MB';
+  }
+  document.querySelectorAll('.subtab').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.subtab').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    for (const id of ['rv-body','rv-raw','rv-headers','rv-timeline']) $(id).classList.add('hidden');
+    $({pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline'}[b.dataset.rv]).classList.remove('hidden');
+  }));
+
+  // ---------- messages ----------
+  window.addEventListener('message', ev => {
+    const m = ev.data;
+    if (m.type === 'request') {
+      if (m.license) { currentLicense = m.license; syncAiButtons(); }
+      loadRequest(m.request);
+      if (m.envName !== undefined && m.envName !== '') $('env-label').textContent = 'env: ' + m.envName;
+      if (m.layout) applyWorkspace(m.layout, m.splitPct);
+    } else if (m.type === 'license-changed') {
+      if (m.license) { currentLicense = m.license; syncProtocolEditors(); syncAiButtons(); }
+    } else if (m.type === 'ai-tests') {
+      const cur = $('script-test').value;
+      $('script-test').value = (cur && cur.trim() ? cur.replace(/\s+$/, '') + '\n\n' : '') + (m.code || '');
+      markDirty();
+      // Jump to the Scripts tab so the user sees the inserted tests
+      document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('.pane').forEach(x => x.classList.remove('active'));
+      document.querySelector('.tab[data-pane="scripts"]').classList.add('active');
+      $('pane-scripts').classList.add('active');
+    } else if (m.type === 'response') {
+      renderResponse(m.payload);
+    } else if (m.type === 'status') {
+      if (m.status === 'sending') showSending();
+    } else if (m.type === 'token') {
+      $('token-status').textContent = 'Token obtained ✓ (stored in memory for this session)';
+      window.__lastToken = m.token;
+      $('auth-bearer-token') && ($('auth-bearer-token').placeholder = 'saved oauth2 token in session');
+    } else if (m.type === 'file-picked') {
+      if (m.path) { $('binary-path').value = m.path; markDirty(); }
+    } else if (m.type === 'env-changed') {
+      $('env-label').textContent = m.name ? 'env: ' + m.name : '';
+    } else if (m.type === 'workspace') {
+      applyWorkspace(m.layout, m.splitPct);
+    }
+  });
+
+  // ---------- workspace layout (response below or to the right) ----------
+  const workspace = $('workspace');
+  const reqPane = $('req-pane');
+  const split = $('splitter');
+  let layout = workspace.dataset.layout === 'right' ? 'right' : 'bottom';
+  let splitPct = { bottom: 50, right: 50 };
+  let dragging = false;
+
+  function applyWorkspace(next, pcts) {
+    if (next !== 'right' && next !== 'bottom') next = 'bottom';
+    layout = next;
+    if (pcts) {
+      if (typeof pcts.bottom === 'number') splitPct.bottom = pcts.bottom;
+      if (typeof pcts.right === 'number') splitPct.right = pcts.right;
+    }
+    workspace.dataset.layout = layout;
+    split.setAttribute('aria-orientation', layout === 'right' ? 'vertical' : 'horizontal');
+    reqPane.style.flex = '0 0 ' + splitPct[layout].toFixed(2) + '%';
+    document.querySelectorAll('.layout-opt').forEach(function (b) {
+      const on = b.dataset.layout === layout;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function pointerToPct(clientX, clientY) {
+    const rect = workspace.getBoundingClientRect();
+    if (layout === 'right') {
+      const splitW = split.offsetWidth;
+      const min = 180;
+      const max = Math.max(min, rect.width - min - splitW);
+      const x = Math.max(min, Math.min(max, clientX - rect.left));
+      return (x / rect.width) * 100;
+    }
+    const splitH = split.offsetHeight;
+    const min = 80;
+    const max = Math.max(min, rect.height - min - splitH);
+    const y = Math.max(min, Math.min(max, clientY - rect.top));
+    return (y / rect.height) * 100;
+  }
+  function applySplit(clientX, clientY) {
+    splitPct[layout] = pointerToPct(clientX, clientY);
+    reqPane.style.flex = '0 0 ' + splitPct[layout].toFixed(2) + '%';
+  }
+  split.addEventListener('mousedown', function (e) {
+    dragging = true;
+    split.classList.add('dragging');
+    document.body.style.cursor = layout === 'right' ? 'col-resize' : 'row-resize';
+    document.body.style.userSelect = 'none';
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', function (e) {
+    if (!dragging) return;
+    applySplit(e.clientX, e.clientY);
+  });
+  window.addEventListener('mouseup', function () {
+    if (!dragging) return;
+    dragging = false;
+    split.classList.remove('dragging');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    vscode.postMessage({ type: 'set-split', layout: layout, pct: splitPct[layout] });
+  });
+  split.addEventListener('dblclick', function () {
+    splitPct[layout] = 50;
+    reqPane.style.flex = '1 1 50%';
+    vscode.postMessage({ type: 'set-split', layout: layout, pct: 50 });
+  });
+  document.querySelectorAll('.layout-opt').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const next = b.dataset.layout === 'right' ? 'right' : 'bottom';
+      if (next === layout) return;
+      applyWorkspace(next, splitPct);
+      vscode.postMessage({ type: 'set-layout', layout: next });
+    });
+  });
+  applyWorkspace(layout, splitPct);
+
+  vscode.postMessage({ type: 'ready' });
+</script>
+</body>
+</html>`;
+  }
+}
+
+function currentLayout(): ResponseLayout {
+  return parseLayout(vscode.workspace.getConfiguration('thunderPro').get<string>('responseLayout'));
+}
+
+function parseLayout(v: unknown): ResponseLayout {
+  return v === 'right' ? 'right' : 'bottom';
+}
+
+function splitPctKey(layout: ResponseLayout): string {
+  return layout === 'right' ? 'thunderPro.splitPct.right' : 'thunderPro.splitPct.bottom';
+}
+
+function clampSplitPct(n: unknown): number {
+  const x = typeof n === 'number' ? n : Number(n);
+  if (!Number.isFinite(x)) return 50;
+  return Math.max(18, Math.min(82, x));
+}
+
+/** Merge untrusted webview JSON into a well-formed TLRequest. */
+function normalizeWs(input: any, base: any): any {
+  if (!input && !base) return undefined;
+  const strArr = (v: any): string[] | undefined =>
+    Array.isArray(v) ? v.filter(x => typeof x === 'string').map(String) : undefined;
+  const num = (v: any): number | undefined => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  return {
+    subprotocols: strArr(input?.subprotocols) ?? base?.subprotocols,
+    messages: strArr(input?.messages) ?? base?.messages,
+    closeAfterMs: num(input?.closeAfterMs) ?? base?.closeAfterMs,
+    maxMessages: num(input?.maxMessages) ?? base?.maxMessages
+  };
+}
+
+function normalizeSse(input: any, base: any): any {
+  if (!input && !base) return undefined;
+  const num = (v: any): number | undefined => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  return {
+    eventTypes: Array.isArray(input?.eventTypes)
+      ? input.eventTypes.filter((x: any) => typeof x === 'string').map(String)
+      : base?.eventTypes,
+    readDurationMs: num(input?.readDurationMs) ?? base?.readDurationMs,
+    maxEvents: num(input?.maxEvents) ?? base?.maxEvents,
+    lastEventId: typeof input?.lastEventId === 'string' ? input.lastEventId : base?.lastEventId
+  };
+}
+
+function normalizeGrpc(input: any, base: any): any {
+  if (!input && !base) return undefined;
+  return {
+    protoPath: typeof input?.protoPath === 'string' ? input.protoPath : (base?.protoPath ?? ''),
+    service: typeof input?.service === 'string' ? input.service : (base?.service ?? ''),
+    method: typeof input?.method === 'string' ? input.method : (base?.method ?? ''),
+    messageJson: typeof input?.messageJson === 'string' ? input.messageJson : base?.messageJson,
+    metadata: Array.isArray(input?.metadata)
+      ? input.metadata.filter((r: any) => r && typeof r.key === 'string')
+        .map((r: any) => ({ key: r.key, value: String(r.value ?? ''), enabled: r.enabled !== false }))
+      : base?.metadata,
+    tls: typeof input?.tls === 'boolean' ? input.tls : base?.tls
+  };
+}
+
+function normalizeRequest(input: any, base: TLRequest): TLRequest {
+  const method = HTTP_METHODS.includes(input?.method) ? input.method as HttpMethod : base.method;
+  const protocol = ['http', 'websocket', 'sse', 'grpc'].includes(input?.protocol) ? input.protocol : base.protocol;
+  const authIn = input?.auth || {};
+  let auth: AuthConfig = { type: authIn.type || 'none' };
+  if (auth.type === 'basic') auth.basic = { username: String(authIn.basic?.username ?? ''), password: String(authIn.basic?.password ?? '') };
+  else if (auth.type === 'bearer') auth.bearer = { token: String(authIn.bearer?.token ?? '') };
+  else if (auth.type === 'hawk') auth.hawk = {
+    authId: String(authIn.hawk?.authId ?? ''),
+    authKey: String(authIn.hawk?.authKey ?? ''),
+    algorithm: authIn.hawk?.algorithm === 'sha1' ? 'sha1' : 'sha256',
+    ...(authIn.hawk?.user ? { user: String(authIn.hawk.user) } : {})
+  };
+  else if (auth.type === 'digest') auth.digest = { username: String(authIn.digest?.username ?? ''), password: String(authIn.digest?.password ?? '') };
+  else if (auth.type === 'ntlm') auth.ntlm = {
+    username: String(authIn.ntlm?.username ?? ''), password: String(authIn.ntlm?.password ?? ''),
+    domain: String(authIn.ntlm?.domain ?? ''), workstation: String(authIn.ntlm?.workstation ?? '')
+  };
+  else if (auth.type === 'oauth2') auth.oauth2 = {
+    grantType: ['authorization_code', 'client_credentials', 'password'].includes(authIn.oauth2?.grantType)
+      ? authIn.oauth2.grantType : 'authorization_code',
+    accessTokenUrl: String(authIn.oauth2?.accessTokenUrl ?? ''),
+    refreshTokenUrl: authIn.oauth2?.refreshTokenUrl ? String(authIn.oauth2.refreshTokenUrl) : undefined,
+    authorizationUrl: authIn.oauth2?.authorizationUrl ? String(authIn.oauth2.authorizationUrl) : undefined,
+    clientId: String(authIn.oauth2?.clientId ?? ''),
+    clientSecret: String(authIn.oauth2?.clientSecret ?? ''),
+    scope: String(authIn.oauth2?.scope ?? ''),
+    username: String(authIn.oauth2?.username ?? ''),
+    password: String(authIn.oauth2?.password ?? '')
+  };
+
+  const bm: BodyMode = ['none', 'json', 'text', 'xml', 'form', 'binary', 'graphql'].includes(input?.body?.mode)
+    ? input.body.mode : 'none';
+  const body = {
+    mode: bm,
+    text: typeof input?.body?.text === 'string' ? input.body.text : undefined,
+    form: Array.isArray(input?.body?.form)
+      ? input.body.form.filter((r: any) => r && typeof r.key === 'string')
+        .map((r: any) => ({ key: r.key, value: String(r.value ?? ''), enabled: r.enabled !== false }))
+      : undefined,
+    binaryPath: typeof input?.body?.binaryPath === 'string' ? input.body.binaryPath : undefined
+  };
+
+  const cleanKv = (arr: any): any[] | undefined =>
+    Array.isArray(arr)
+      ? arr.filter((r: any) => r && typeof r.key === 'string')
+        .map((r: any) => ({ key: r.key, value: String(r.value ?? ''), enabled: r.enabled !== false }))
+      : undefined;
+
+  const scriptsIn = input?.scripts || {};
+  const cleanScript = (s: any) => ({ code: String(s?.code ?? '') });
+
+  return {
+    ...base,
+    method,
+    protocol: protocol === 'http' ? undefined : protocol,
+    ws: normalizeWs(input?.ws, base.ws),
+    sse: normalizeSse(input?.sse, base.sse),
+    grpc: normalizeGrpc(input?.grpc, base.grpc),
+    url: String(input?.url ?? base.url),
+    headers: cleanKv(input?.headers) || [],
+    queryParams: cleanKv(input?.queryParams),
+    body,
+    auth,
+    scripts: {
+      preRequest: Array.isArray(scriptsIn.preRequest) && scriptsIn.preRequest.length ? scriptsIn.preRequest.map(cleanScript) : [],
+      test: Array.isArray(scriptsIn.test) && scriptsIn.test.length ? scriptsIn.test.map(cleanScript) : []
+    },
+    updatedAt: now()
+  };
+}
