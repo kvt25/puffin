@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { RunnerRunReport } from './runner';
+import { UI_CSS } from './uiTheme';
 
 export function showRunnerReport(report: RunnerRunReport, onRerun: () => void): void {
   const panel = vscode.window.createWebviewPanel(
@@ -15,16 +16,27 @@ export function showRunnerReport(report: RunnerRunReport, onRerun: () => void): 
 <html lang="en">
 <head><meta charset="UTF-8">
 <style>
-  body { font-family: var(--vscode-font-family); color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); margin:0; padding:16px; font-size:13px;}
-  .summary { display:flex; gap:22px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
-  .big { font-size:26px; font-weight:700; }
-  .pass { color:#4caf50; } .fail { color:#ef5350; } .err { color:#ff9800; }
+${UI_CSS}
+  body { padding: 22px 24px; }
+  .summary { display:flex; gap:18px; align-items:center; flex-wrap:wrap; margin-bottom:22px; }
+  .big { font-size:22px; font-weight:550; letter-spacing:-0.03em; }
+  .pass { color: var(--vscode-testing-iconPassed, #3fb950); }
+  .fail { color: var(--vscode-testing-iconFailed, #f85149); }
+  .err { color: var(--vscode-editorWarning-foreground, #d29922); }
   table { width:100%; border-collapse:collapse; }
-  th { text-align:left; opacity:.65; text-transform:uppercase; font-size:11px; letter-spacing:.05em; padding:6px; border-bottom:1px solid var(--vscode-panel-border,rgba(128,128,128,.25)); }
-  td { padding:7px 6px; border-bottom:1px solid var(--vscode-panel-border,rgba(128,128,128,.15)); vertical-align:top; }
-  details summary { cursor:pointer; }
-  pre { background:var(--vscode-textCodeBlock-background); padding:8px; overflow:auto; max-height:260px; white-space:pre-wrap; word-break:break-word; font-family:var(--vscode-editor-font-family,monospace); font-size:12.5px; }
-  button { background:var(--vscode-button-background); color:var(--vscode-button-foreground); border:none; padding:6px 14px; cursor:pointer; border-radius:3px; }
+  th {
+    text-align:left; opacity:.42; font-size:11px; font-weight:550;
+    letter-spacing:.04em; text-transform:uppercase;
+    padding:8px 8px 10px; border-bottom:1px solid var(--tl-border);
+  }
+  td { padding:10px 8px; border-bottom:1px solid var(--tl-border); vertical-align:top; }
+  details summary { cursor:pointer; opacity:.7; font-size:12.5px; }
+  pre {
+    background: var(--vscode-textCodeBlock-background, var(--tl-fill));
+    padding:12px; overflow:auto; max-height:260px; white-space:pre-wrap;
+    word-break:break-word; font-family:var(--vscode-editor-font-family,monospace);
+    font-size:12.5px; border-radius: var(--tl-radius); margin-top:8px;
+  }
 </style>
 </head>
 <body>

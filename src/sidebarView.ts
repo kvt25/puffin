@@ -3,6 +3,7 @@ import { Store } from './store';
 import { isFolder, Node, genId } from './models';
 import { timeAgo } from './trees';
 import { LicenseState } from './license';
+import { UI_CSS } from './uiTheme';
 
 export type SidebarTab = 'activity' | 'collections' | 'env';
 
@@ -207,119 +208,106 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
-  :root { --tl-border: var(--vscode-panel-border, rgba(128,128,128,.3)); }
-  * { box-sizing: border-box; }
+${UI_CSS}
+  :root { --tl-bg: var(--vscode-sideBar-background); --tl-fg: var(--vscode-foreground, var(--vscode-editor-foreground)); }
   html, body { height: 100%; overflow: hidden; }
-  body {
-    margin: 0; padding: 0;
-    font-family: var(--vscode-font-family);
-    font-size: 13px;
-    color: var(--vscode-foreground);
-    background: var(--vscode-sideBar-background);
-    display: flex; flex-direction: column;
-  }
-  .split { display: flex; margin: 10px 10px 8px; }
-  .split .main, .split .more {
-    background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
-    border: none; cursor: pointer; height: 32px; font-size: 13px; font-weight: 600;
-  }
-  .split .main { flex: 1; border-radius: 2px 0 0 2px; }
-  .split .main:hover, .split .more:hover { background: var(--vscode-button-hoverBackground); }
+  body { display: flex; flex-direction: column; }
+  .split { display: flex; gap: 6px; margin: 12px 12px 8px; }
+  .split .main { flex: 1; height: 32px; font-size: 13px; }
   .split .more {
-    width: 28px; padding: 0; border-radius: 0 2px 2px 0;
-    border-left: 1px solid rgba(255,255,255,.22); font-size: 11px; font-weight: 400;
+    width: 32px; height: 32px; padding: 0; flex-shrink: 0;
+    background: var(--tl-fill); color: inherit; font-size: 12px; font-weight: 500;
   }
-  .tabs { display: flex; padding: 0 6px; border-bottom: 1px solid var(--tl-border); }
+  .split .more:hover { background: var(--tl-fill-2); }
+  .tabs {
+    display: flex; gap: 2px; margin: 2px 12px 0; padding: 3px;
+    background: var(--tl-fill); border-radius: var(--tl-pill);
+  }
   .tab {
-    flex: 1; background: none; border: none; cursor: pointer;
-    color: var(--vscode-foreground); opacity: .5;
-    padding: 8px 4px 7px; font-size: 13px;
-    border-bottom: 2px solid transparent;
+    flex: 1; border-radius: var(--tl-pill); padding: 6px 4px;
+    font-size: 12px; opacity: .5; letter-spacing: -0.01em;
   }
-  .tab.active { opacity: 1; font-weight: 600; border-bottom-color: var(--vscode-button-background); }
-  .filter-row { display: flex; gap: 6px; padding: 8px 10px 6px; align-items: center; position: relative; z-index: 2; }
+  .tab:hover { opacity: .85; background: transparent; }
+  .tab.active {
+    opacity: 1; font-weight: 600;
+    background: var(--vscode-input-background, var(--tl-bg));
+    box-shadow: 0 1px 2px rgba(0,0,0,.14);
+  }
+  .tab.active:hover { opacity: 1; background: var(--vscode-input-background, var(--tl-bg)); }
+  .filter-row { display: flex; gap: 4px; padding: 10px 12px 6px; align-items: center; position: relative; z-index: 2; }
   .filter-row input {
-    flex: 1; background: var(--vscode-input-background); color: var(--vscode-input-foreground);
-    border: 1px solid var(--tl-border); border-radius: 12px; padding: 4px 10px;
-    font-family: inherit; font-size: 12px;
+    flex: 1; background: var(--tl-fill); color: inherit;
+    border: none; border-radius: var(--tl-pill); padding: 7px 12px;
+    font-size: 12px; box-shadow: none;
   }
-  .filter-row input:focus { outline: 1px solid var(--vscode-focusBorder); }
-  .filter-menu {
-    background: none; border: none; color: inherit; cursor: pointer; opacity: .7;
-    padding: 2px 4px; font-size: 14px;
+  .filter-row input:focus {
+    outline: none; background: var(--vscode-input-background);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-focusBorder) 22%, transparent);
   }
+  .filter-menu { width: 28px; height: 28px; padding: 0; opacity: .55; font-size: 14px; border-radius: var(--tl-pill); }
   .filter-menu:hover { opacity: 1; }
-  #list { flex: 1; overflow: auto; padding-bottom: 12px; }
-  .empty { opacity: .55; padding: 18px 14px; font-size: 12px; line-height: 1.45; }
+  #list { flex: 1; overflow: auto; padding: 2px 6px 16px; }
+  .empty { opacity: .45; padding: 28px 16px; font-size: 12.5px; line-height: 1.5; letter-spacing: -0.01em; text-align: center; }
   .row {
     display: flex; align-items: center; gap: 8px;
-    padding: 5px 10px; cursor: pointer; min-height: 26px; user-select: none;
+    padding: 6px 10px; cursor: pointer; min-height: 28px; user-select: none;
+    margin: 1px 2px; border-radius: var(--tl-radius-sm);
+    transition: background var(--tl-ease);
   }
-  .row:hover { background: var(--vscode-list-hoverBackground); }
-  .row.active-env { background: var(--vscode-list-inactiveSelectionBackground); }
-  .twist { width: 12px; flex-shrink: 0; opacity: .7; font-size: 10px; }
-  .col-icon { width: 20px; height: 20px; flex-shrink: 0; opacity: .9; display: block; }
+  .row:hover { background: var(--vscode-list-hoverBackground, var(--tl-fill)); }
+  .row.active-env { background: var(--vscode-list-inactiveSelectionBackground, var(--tl-fill-2)); }
+  .col-icon { width: 16px; height: 16px; flex-shrink: 0; opacity: .72; display: block; }
   .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { opacity: .55; font-size: 11px; flex-shrink: 0; }
+  .meta { opacity: .42; font-size: 11px; flex-shrink: 0; letter-spacing: -0.01em; }
   .method {
-    font-size: 10px; font-weight: 700; width: 42px; flex-shrink: 0; letter-spacing: .02em;
+    font-size: 10px; font-weight: 700; width: 42px; flex-shrink: 0; letter-spacing: .04em;
   }
   .method.GET, .method.HEAD, .method.OPTIONS, .method.TRACE { color: var(--vscode-puffin-get, #6bd98a); }
   .method.POST { color: var(--vscode-puffin-post, #f5c26b); }
   .method.PUT, .method.PATCH { color: var(--vscode-puffin-put, #6bb3f5); }
   .method.DELETE { color: var(--vscode-puffin-delete, #f56b6b); }
   .method.proto { color: var(--vscode-symbolIcon-variableForeground, #9c7bff); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid currentColor; opacity: .5; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid currentColor; opacity: .4; }
   .dot.on { background: var(--vscode-button-background); border-color: var(--vscode-button-background); opacity: 1; }
-  .play {
-    background: none; border: none; color: inherit; cursor: pointer; opacity: 0;
-    padding: 0 2px; font-size: 12px;
-  }
-  .row:hover .play { opacity: .85; }
+  .play { opacity: 0; width: 22px; height: 22px; padding: 0; font-size: 11px; border-radius: var(--tl-pill); }
+  .row:hover .play { opacity: .8; }
   .row[data-kind="request"], .row[data-kind="collection"] { cursor: grab; }
   .row.dragging { opacity: .4; }
-  .row.drop-over { background: var(--vscode-list-dropBackground, var(--vscode-list-hoverBackground)); box-shadow: inset 0 0 0 1px var(--vscode-focusBorder); }
+  .row.drop-over { background: var(--vscode-list-dropBackground, var(--tl-fill-2)); box-shadow: inset 0 0 0 1px var(--vscode-focusBorder); }
   .row.drop-before { box-shadow: inset 0 2px 0 0 var(--vscode-focusBorder); }
   .row.drop-after { box-shadow: inset 0 -2px 0 0 var(--vscode-focusBorder); }
-  .ctx {
-    position: fixed; z-index: 10000; min-width: 180px; padding: 4px 0;
+  .ctx, .drop {
+    position: fixed; z-index: 10000; min-width: 188px; padding: 6px;
     background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
     color: var(--vscode-menu-foreground, var(--vscode-foreground));
-    border: 1px solid var(--tl-border); box-shadow: 0 4px 18px rgba(0,0,0,.35);
+    border: 1px solid var(--tl-border);
+    border-radius: var(--tl-radius);
+    box-shadow: 0 16px 48px rgba(0,0,0,.28);
   }
-  .ctx button {
-    display: block; width: 100%; text-align: left; background: none; border: none;
-    color: inherit; padding: 5px 14px; cursor: pointer; font-size: 13px; font-family: inherit;
+  .drop { max-width: calc(100vw - 8px); }
+  .ctx button, .drop button {
+    display: block; width: 100%; text-align: left; background: none;
+    color: inherit; padding: 7px 12px; font-size: 12.5px; font-weight: 500;
+    border-radius: var(--tl-radius-sm); letter-spacing: -0.01em;
   }
-  .ctx button:hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); }
-  .ctx .sep, .drop .sep { height: 1px; background: var(--tl-border); margin: 4px 0; }
-  .drop {
-    position: fixed; z-index: 10000; min-width: 160px; padding: 4px 0;
-    max-width: calc(100vw - 8px);
-    background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
-    border: 1px solid var(--tl-border); box-shadow: 0 4px 18px rgba(0,0,0,.35);
+  .ctx button:hover, .drop button:hover {
+    background: var(--vscode-menu-selectionBackground, var(--tl-fill));
   }
-  .drop button {
-    display: block; width: 100%; text-align: left; background: none; border: none;
-    color: inherit; padding: 6px 14px; cursor: pointer; font-size: 13px; font-family: inherit;
-  }
-  .drop button:hover { background: var(--vscode-list-hoverBackground); }
-  .hidden { display: none !important; }
-  .license-row { display: flex; padding: 0 10px 4px; align-items: center; }
+  .ctx .sep, .drop .sep { height: 1px; background: var(--tl-border); margin: 5px 6px; opacity: .7; }
+  .license-row { display: flex; padding: 0 14px 6px; align-items: center; }
   .license-badge {
-    font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
-    border: 1px solid var(--tl-border); border-radius: 10px; padding: 2px 8px;
-    opacity: .8; cursor: pointer; background: none; color: inherit; font-family: inherit;
+    font-size: 10px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase;
+    padding: 3px 9px; opacity: .55;
   }
-  .license-badge.pro { opacity: 1; border-color: var(--vscode-button-background); color: var(--vscode-button-background); }
-  .license-badge.trial { opacity: 1; border-color: var(--vscode-puffin-post, #f5c26b); }
+  .license-badge:hover { opacity: .9; background: var(--tl-fill); }
+  .license-badge.pro { opacity: 1; color: var(--vscode-button-background); }
+  .license-badge.trial { opacity: 1; color: var(--vscode-puffin-post, #f5c26b); }
 </style>
 </head>
 <body>
   <div class="split">
     <button class="main" id="newReq" title="New Request">New Request</button>
-    <button class="more" id="newMore" title="More" aria-label="More">▾</button>
+    <button class="more" id="newMore" title="More" aria-label="More">···</button>
   </div>
   <div class="license-row"><button class="license-badge" id="licenseBadge" title="License status">Free</button></div>
   <nav class="tabs">
@@ -328,7 +316,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     <button class="tab" data-tab="env">Env</button>
   </nav>
   <div class="filter-row">
-    <input id="filter" type="text" spellcheck="false" placeholder="filter collections">
+    <input id="filter" type="text" spellcheck="false" placeholder="Search">
     <button class="filter-menu" id="extra" title="More actions">☰</button>
   </div>
   <div id="list"></div>
@@ -386,9 +374,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 
   const TABS = ['activity', 'collections', 'env'];
   const PLACEHOLDERS = {
-    activity: 'filter activity',
-    collections: 'filter collections',
-    env: 'filter env'
+    activity: 'Search',
+    collections: 'Search',
+    env: 'Search'
   };
 
   function setTab(tab) {
@@ -418,12 +406,21 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     };
   }
 
+  // Tabler Icons outline folder / folder-open (MIT). https://tabler.io/icons
+  function folderSvg(open) {
+    const attrs = 'class="col-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+    if (open) {
+      return '<svg ' + attrs + '><path d="M5 19l2.757-7.351a1 1 0 0 1 .936-.649h12.307a1 1 0 0 1 .986 1.164l-.996 5.211a2 2 0 0 1-1.964 1.625h-14.026a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2"/></svg>';
+    }
+    return '<svg ' + attrs + '><path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/></svg>';
+  }
+
   function renderNode(n, depth) {
     if (n.kind === 'folder') {
       const open = q ? true : !!state.expanded[n.id];
       const pad = 8 + depth * 12;
       let html = '<div class="row" data-kind="folder" data-id="' + esc(n.id) + '" style="padding-left:' + pad + 'px">'
-        + '<span class="twist">' + (open ? '▾' : '▸') + '</span>'
+        + folderSvg(open)
         + '<span class="name">' + esc(n.name) + '</span></div>';
       if (open) {
         html += n.children.map(function (c) { return renderNode(c, depth + 1); }).join('');
@@ -496,8 +493,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       const open = q ? true : state.expanded[c.id] !== false;
       const kids = q ? c.children.filter(function (n) { return filterNode(n, q); }).map(function (n) { return prune(n, q); }) : c.children;
       let html = '<div class="row" data-kind="collection" data-id="' + esc(c.id) + '" draggable="true" title="Drag to reorder" style="padding-left:8px">'
-        + '<span class="twist">' + (open ? '▾' : '▸') + '</span>'
-        + '<svg class="col-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.17c.4 0 .78.16 1.06.44L8.5 3.7H13A1.5 1.5 0 0 1 14.5 5.2v7.3A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5z"/></svg>'
+        + folderSvg(open)
         + '<span class="name">' + esc(c.name) + '</span></div>';
       if (open) {
         html += kids.map(function (n) { return renderNode(n, 1); }).join('');

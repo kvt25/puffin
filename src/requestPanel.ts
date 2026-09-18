@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, genId, now } from './models';
 import { LicenseState } from './license';
+import { UI_CSS } from './uiTheme';
 
 export interface RequestPanelCallbacks {
   onSave(req: TLRequest): Promise<void>;
@@ -208,53 +209,86 @@ export class RequestPanelManager {
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource ?? "'self'"} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource ?? 'none'};">
 <style>
-  :root { --tl-border: var(--vscode-panel-border, rgba(128,128,128,.3)); --tl-bg: var(--vscode-editor-background); }
-  * { box-sizing: border-box; }
+${UI_CSS}
   html, body { height:100%; }
-  body { font-family: var(--vscode-font-family); color: var(--vscode-editor-foreground); background: var(--tl-bg); padding: 0; margin: 0; font-size: 13px; overflow: hidden; }
-  .shell { display:flex; flex-direction:column; height:100%; padding:10px 12px 8px; }
+  body { overflow: hidden; }
+  .shell { display:flex; flex-direction:column; height:100%; padding:14px 16px 10px; }
   .chrome { flex-shrink:0; }
-  .workspace { flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; }
+  .workspace { flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; margin-top:10px; }
   .workspace[data-layout="bottom"] { flex-direction:column; }
   .workspace[data-layout="right"] { flex-direction:row; }
   .req-pane, .resp-pane { flex:1 1 50%; overflow:hidden; display:flex; flex-direction:column; min-width:0; min-height:0; }
   .workspace[data-layout="bottom"] .req-pane, .workspace[data-layout="bottom"] .resp-pane { min-height:80px; }
   .workspace[data-layout="right"] .req-pane, .workspace[data-layout="right"] .resp-pane { min-width:180px; }
-  .splitter { flex:0 0 6px; position:relative; background:transparent; touch-action:none; }
+  .splitter { flex:0 0 8px; position:relative; background:transparent; touch-action:none; }
   .workspace[data-layout="bottom"] .splitter { cursor:row-resize; }
   .workspace[data-layout="right"] .splitter { cursor:col-resize; }
-  .splitter::after { content:''; position:absolute; background:var(--tl-border); }
-  .workspace[data-layout="bottom"] .splitter::after { left:0; right:0; top:2px; height:1px; }
-  .workspace[data-layout="right"] .splitter::after { top:0; bottom:0; left:2px; width:1px; }
-  .splitter:hover::after, .splitter.dragging::after { background:var(--vscode-focusBorder); }
+  .splitter::after { content:''; position:absolute; background:var(--tl-border); border-radius:1px; opacity:.7; }
+  .workspace[data-layout="bottom"] .splitter::after { left:18%; right:18%; top:3px; height:1px; }
+  .workspace[data-layout="right"] .splitter::after { top:12%; bottom:12%; left:3px; width:1px; }
+  .splitter:hover::after, .splitter.dragging::after {
+    background:var(--vscode-focusBorder); opacity:1;
+  }
   .workspace[data-layout="bottom"] .splitter:hover::after, .workspace[data-layout="bottom"] .splitter.dragging::after { height:2px; }
   .workspace[data-layout="right"] .splitter:hover::after, .workspace[data-layout="right"] .splitter.dragging::after { width:2px; }
-  .layout-switch { display:flex; flex:0 0 auto; }
-  .layout-opt { padding:5px 9px; font-size:12px; border-radius:0; }
-  .layout-opt:first-child { border-radius:3px 0 0 3px; }
-  .layout-opt:last-child { border-radius:0 3px 3px 0; }
-  .layout-opt.active { outline:1px solid var(--vscode-focusBorder); outline-offset:-1px; }
-  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
-  .urlbar { display:flex; gap:6px; align-items:center; flex-wrap:wrap; width:100%; flex-shrink:0; }
-  input[type=text], textarea, select {
-    background: var(--vscode-input-background); color: var(--vscode-input-foreground);
-    border:1px solid var(--tl-border); border-radius:3px; padding:5px 7px; font-family:inherit; font-size:13px;
+  .urlbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; width:100%; flex-shrink:0; }
+  .composer {
+    display:flex; align-items:center; flex:1 1 280px; min-width:0;
+    background: var(--vscode-input-background);
+    border: 1px solid var(--tl-border);
+    border-radius: var(--tl-pill);
+    padding: 3px 3px 3px 6px;
+    gap: 0;
+    transition: border-color var(--tl-ease), box-shadow var(--tl-ease);
   }
-  input[type=text]:focus, textarea:focus, select:focus { outline:1px solid var(--vscode-focusBorder); }
-  textarea.code { font-family:var(--vscode-editor-font-family, monospace); width:100%; min-height:120px; resize:vertical; white-space:pre; }
+  .composer:focus-within {
+    border-color: var(--vscode-focusBorder);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-focusBorder) 22%, transparent);
+  }
+  .composer select, .composer input[type=text] {
+    background: transparent; border: none; box-shadow: none; border-radius: 0;
+    padding: 7px 10px;
+  }
+  .composer select:focus, .composer input[type=text]:focus { box-shadow: none; }
+  .composer #protocol, .composer #method {
+    flex: 0 0 auto; font-weight: 650; text-transform: uppercase;
+    font-size: 12px; letter-spacing: .02em;
+    border-right: 1px solid var(--tl-border);
+  }
+  .composer #url { flex:1 1 auto; min-width:0; width:auto; padding-left: 12px; }
+  .composer #saveBtn { padding: 6px 10px; opacity: .5; font-size: 12px; }
+  .composer #saveBtn:not(:disabled) { opacity: .85; }
+  .composer #send { padding: 7px 16px; margin-left: 2px; }
+  .layout-switch { display:flex; flex:0 0 auto; gap:2px; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill); }
+  .layout-opt { padding:5px 11px; font-size:11.5px; opacity:.5; letter-spacing:-0.01em; }
+  .layout-opt.active {
+    opacity:1; font-weight:600;
+    background: var(--vscode-input-background, var(--tl-bg));
+    box-shadow: 0 1px 2px rgba(0,0,0,.12);
+  }
+  .layout-opt.active:hover { opacity:1; background: var(--vscode-input-background, var(--tl-bg)); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  textarea.code {
+    font-family:var(--vscode-editor-font-family, monospace); width:100%; min-height:120px;
+    resize:vertical; white-space:pre; border-radius: var(--tl-radius);
+  }
   #pane-body.pane.active { display:flex; flex-direction:column; overflow:auto; }
   #pane-body .code-editor, #pane-body textarea.body-editor.code { flex:1 1 auto; min-height:0; }
   .code-editor {
     position:relative; overflow:hidden; min-height:140px;
     display:flex; flex-direction:column;
-    border:1px solid var(--tl-border); border-radius:3px;
+    border:1px solid var(--tl-border); border-radius: var(--tl-radius);
     background: var(--vscode-editor-background, var(--vscode-input-background));
   }
-  .code-editor:focus-within { outline:1px solid var(--vscode-focusBorder); }
+  .code-editor:focus-within {
+    outline:none;
+    border-color: var(--vscode-focusBorder);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-focusBorder) 18%, transparent);
+  }
   .code-hl, .code-input {
     font-family: var(--vscode-editor-font-family, Menlo, Monaco, Consolas, monospace); font-size:13px; line-height:1.5;
     tab-size:2; white-space:pre; word-wrap:normal; overflow-wrap:normal;
-    padding:8px 10px; margin:0; border:0; box-sizing:border-box;
+    padding:10px 12px; margin:0; border:0; box-sizing:border-box;
     font-variant-ligatures: none; letter-spacing:0; font-weight:400;
   }
   .code-hl {
@@ -268,7 +302,7 @@ export class RequestPanelManager {
     background:transparent !important; background-color:transparent !important;
     color:transparent !important; -webkit-text-fill-color:transparent !important;
     caret-color: var(--vscode-editor-foreground) !important;
-    outline:none !important; forced-color-adjust:none;
+    outline:none !important; forced-color-adjust:none; box-shadow:none !important;
   }
   .code-input::placeholder {
     color: var(--vscode-input-placeholderForeground, rgba(128,128,128,.55)) !important;
@@ -279,24 +313,26 @@ export class RequestPanelManager {
     background: var(--vscode-editor-selectionBackground, rgba(38,79,120,.72));
     color:transparent; -webkit-text-fill-color:transparent;
   }
-  button {
-    background:var(--vscode-button-background); color:var(--vscode-button-foreground); border:none;
-    padding:5px 12px; cursor:pointer; border-radius:3px; font-size:13px;
-  }
-  button.secondary { background:var(--vscode-button-secondaryBackground); color:var(--vscode-button-secondaryForeground); }
-  button:disabled { opacity:.5; cursor:default; }
   select.method { width:auto; flex:0 0 auto; font-weight:600; text-transform:uppercase; }
-  #url { flex:1 1 auto; min-width:0; width:auto; }
-  .urlbar button { flex:0 0 auto; }
-  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--tl-border); margin-top:8px; flex-shrink:0; }
-  .tab { padding:6px 12px; cursor:pointer; opacity:.65; border:none; background:none; color:inherit; font-size:13px; border-bottom:2px solid transparent; }
-  .tab.active { opacity:1; border-bottom-color: var(--vscode-focusBorder); font-weight:600; }
-  .tab-count { font-size:10px; vertical-align:super; color:var(--vscode-focusBorder); margin-left:1px; font-weight:600; }
+  .tabs {
+    display:flex; gap:2px; margin-top:12px; flex-shrink:0; flex-wrap:nowrap;
+    padding: 3px; background: var(--tl-fill); border-radius: var(--tl-pill);
+    width: fit-content; max-width: 100%; overflow-x: auto;
+  }
+  .tab { padding:6px 12px; opacity:.5; font-size:12.5px; border-radius: var(--tl-pill); letter-spacing: -0.01em; }
+  .tab:hover { opacity:.85; background: transparent; }
+  .tab.active {
+    opacity:1; font-weight:600;
+    background: var(--vscode-input-background, var(--tl-bg));
+    box-shadow: 0 1px 2px rgba(0,0,0,.12);
+  }
+  .tab.active:hover { opacity:1; background: var(--vscode-input-background, var(--tl-bg)); }
+  .tab-count { font-size:10px; vertical-align:super; opacity:.7; margin-left:1px; font-weight:600; }
   .tab-count:empty { display:none; }
-  .pane { display:none; padding-top:8px; }
+  .pane { display:none; padding-top:12px; }
   .pane.active { display:block; flex:1; overflow:auto; min-height:0; }
   table.kv { width:100%; border-collapse:collapse; margin-top:4px; }
-  table.kv td { padding:2px 4px; vertical-align:middle; }
+  table.kv td { padding:3px 4px; vertical-align:middle; }
   table.kv td:first-child { width:28px; }
   table.kv td:last-child { width:28px; }
   table.kv input[type=checkbox] { accent-color: var(--vscode-checkbox-background); }
@@ -304,63 +340,95 @@ export class RequestPanelManager {
   table.kv input { width:100%; }
   table.kv.qp .k, table.kv.qp .v { width:47%; }
   table.kv.qp input[type=text] {
-    background:transparent; border:none; border-bottom:1px solid var(--tl-border); border-radius:0; padding:8px 4px;
+    background:transparent; border:none; box-shadow:none;
+    border-bottom:1px solid var(--tl-border); border-radius:0; padding:9px 4px;
   }
-  table.kv.qp input[type=text]:focus { outline:none; border-bottom-color:var(--vscode-focusBorder); }
-  table.kv.qp input[type=text]::placeholder { opacity:.45; }
+  table.kv.qp input[type=text]:focus { outline:none; box-shadow:none; border-bottom-color:var(--vscode-focusBorder); }
+  table.kv.qp input[type=text]::placeholder { opacity:.4; }
   table.kv.qp .del { opacity:0; }
-  table.kv.qp tr:hover .del, table.kv.qp tr:focus-within .del { opacity:.6; }
-  .del { background:none; border:none; cursor:pointer; opacity:.6; color:inherit; font-size:15px; padding:0 4px; }
-  .del:hover { opacity:1; }
-  h3 { font-size:13px; margin:16px 0 4px; text-transform:uppercase; opacity:.75; letter-spacing:.04em; }
-  h3.section-title { text-transform:none; letter-spacing:0; margin:6px 0 8px; font-weight:500; opacity:.85; font-size:13px; }
-  .badge { padding:1px 7px; border-radius:9px; font-size:11px; font-weight:600; }
-  .st-ok { background:#2d6a35; color:#fff; } .st-warn{background:#8a6d1f;color:#fff;} .st-err{background:#8b3330;color:#fff;}
-  .muted { opacity:.65; font-size:12px; }
-  .resp-head { display:flex; align-items:center; gap:10px; flex-shrink:0; padding:2px 0 6px; font-weight:600; }
+  table.kv.qp tr:hover .del, table.kv.qp tr:focus-within .del { opacity:.55; }
+  .del { padding:0 6px; font-size:14px; opacity:.45; border-radius: var(--tl-radius-sm); }
+  .del:hover { opacity:1; background: var(--tl-fill); }
+  h3 { font-size:12px; margin:16px 0 8px; font-weight:550; opacity:.55; letter-spacing:-0.01em; }
+  h3.section-title { margin:4px 0 10px; font-weight:550; opacity:.7; font-size:13px; }
+  .badge { padding:2px 9px; border-radius:var(--tl-pill); font-size:11px; font-weight:600; letter-spacing:-0.01em; }
+  .st-ok {
+    background: color-mix(in srgb, var(--vscode-testing-iconPassed, #3fb950) 18%, transparent);
+    color: var(--vscode-testing-iconPassed, #3fb950);
+  }
+  .st-warn {
+    background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 18%, transparent);
+    color: var(--vscode-editorWarning-foreground, #d29922);
+  }
+  .st-err {
+    background: color-mix(in srgb, var(--vscode-testing-iconFailed, #f85149) 18%, transparent);
+    color: var(--vscode-testing-iconFailed, #f85149);
+  }
+  .resp-head {
+    display:flex; align-items:center; gap:10px; flex-shrink:0;
+    padding:2px 0 10px; font-weight:550; font-size:12.5px; letter-spacing:-0.02em; opacity:.72;
+  }
   #resp-empty, #resp-loading { flex:1; }
+  .empty-hint {
+    display:flex; align-items:center; justify-content:center;
+    opacity:.4; font-size:13px; letter-spacing:-0.015em;
+  }
   #resp-area { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
-  pre.body-view { background:var(--vscode-textCodeBlock-background); padding:10px; overflow:auto; flex:1; min-height:0; border-radius:4px; font-family:var(--vscode-editor-font-family,monospace); font-size:12.5px; white-space:pre-wrap; word-break:break-word; margin:0; }
+  pre.body-view {
+    background:var(--vscode-textCodeBlock-background, var(--tl-fill));
+    padding:12px 14px; overflow:auto; flex:1; min-height:0;
+    border-radius: var(--tl-radius);
+    font-family:var(--vscode-editor-font-family,monospace); font-size:12.5px;
+    white-space:pre-wrap; word-break:break-word; margin:0;
+  }
   .j-key { color: var(--vscode-debugTokenExpression-name, #9cdcfe) !important; }
   .j-str { color: var(--vscode-debugTokenExpression-string, #ce9178) !important; }
   .j-num { color: var(--vscode-debugTokenExpression-number, #b5cea8) !important; }
   .j-bool, .j-null { color: var(--vscode-debugTokenExpression-boolean, #569cd6) !important; }
   .j-punct { color: var(--vscode-editorBracketHighlight-foreground1, #d4d4d4) !important; }
-  .j-var { color: var(--vscode-debugTokenExpression-name, #4fc1ff) !important; background: rgba(79,193,255,.14); border-radius:2px; }
+  .j-var { color: var(--vscode-debugTokenExpression-name, #4fc1ff) !important; background: rgba(79,193,255,.14); border-radius:4px; }
   .x-tag { color: var(--vscode-symbolIcon-classForeground, #4ec9b0) !important; }
   .x-attr { color: var(--vscode-debugTokenExpression-name, #9cdcfe) !important; }
   .x-str { color: var(--vscode-debugTokenExpression-string, #ce9178) !important; }
   .x-comm { color: var(--vscode-descriptionForeground, #6a9955) !important; }
   .g-kw { color: var(--vscode-debugTokenExpression-boolean, #c586c0) !important; }
   .g-type { color: var(--vscode-symbolIcon-classForeground, #4ec9b0) !important; }
-  details summary { cursor:pointer; margin-top:8px; opacity:.85; }
-  #resp-meta { display:flex; gap:14px; align-items:center; flex-wrap:wrap; flex-shrink:0; }
-  .spin { display:inline-block; animation: spin 1s linear infinite; }
+  details summary { cursor:pointer; margin-top:10px; opacity:.7; font-size:12.5px; }
+  #resp-meta { display:flex; gap:12px; align-items:center; flex-wrap:wrap; flex-shrink:0; padding: 0 0 8px; }
+  .spin { display:inline-block; animation: spin 1s linear infinite; margin-right: 6px; }
   @keyframes spin { from { transform: rotate(0deg);} to { transform: rotate(360deg);} }
-  .hidden { display:none !important; }
-  .subtabs { display:flex; gap:4px; margin:6px 0; flex-shrink:0; }
-  .subtab { font-size:12px; padding:2px 9px; border-radius:10px; background:transparent; color:inherit; border:1px solid var(--tl-border); cursor:pointer; opacity:.7;}
-  .subtab.active { opacity:1; border-color:var(--vscode-focusBorder); }
-  .auth-fields > div { margin:6px 0; }
-  .auth-fields label { display:inline-block; width:130px; opacity:.8; vertical-align:top; }
-  .auth-fields input[type=text], .auth-fields input[type=password], .auth-fields textarea { width:calc(100% - 140px); }
+  .subtabs { display:flex; gap:2px; margin:4px 0 8px; flex-shrink:0; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill); width:fit-content; }
+  .subtab { font-size:12px; padding:4px 10px; border-radius:var(--tl-pill); opacity:.5; }
+  .subtab:hover { opacity:.85; background: transparent; }
+  .subtab.active {
+    opacity:1; font-weight:600;
+    background: var(--vscode-input-background, var(--tl-bg));
+    box-shadow: 0 1px 2px rgba(0,0,0,.12);
+  }
+  .subtab.active:hover { opacity:1; background: var(--vscode-input-background, var(--tl-bg)); }
+  .auth-fields { max-width: 36rem; }
+  .auth-fields > div, .auth-fields [data-auth] { margin:8px 0; }
+  .auth-fields label { display:block; width:auto; opacity:.5; font-size:11.5px; margin-bottom:4px; letter-spacing:-0.01em; }
+  .auth-fields input[type=text], .auth-fields input[type=password], .auth-fields textarea, .auth-fields select { width:100%; }
+  .auth-fields br { display:none; }
   .auth-fields .auth-bearer { display:flex; flex-direction:column; gap:6px; align-items:stretch; }
-  .auth-fields .auth-bearer label { width:auto; }
   .auth-fields .auth-bearer textarea {
     width:100%; min-height:88px; resize:vertical; line-height:1.4;
     font-family: var(--vscode-editor-font-family, monospace); font-size:12.5px;
-    white-space:pre-wrap; word-break:break-all;
+    white-space:pre-wrap; word-break:break-all; border-radius: var(--tl-radius);
   }
   .test-results { margin-top:8px; }
-  .test-line { padding:2px 0; font-size:13px; }
-  .pass::before { content:'✔ '; color:#4caf50; } .fail::before { content:'✘ '; color:#ef5350; }
+  .test-line { padding:3px 0; font-size:13px; }
+  .pass::before { content:'✓ '; color: var(--vscode-testing-iconPassed, #3fb950); }
+  .fail::before { content:'✕ '; color: var(--vscode-testing-iconFailed, #f85149); }
 </style>
 </head>
 <body>
 <div class="shell">
 <div class="chrome">
 <div class="urlbar">
-  <select id="protocol" class="secondary" title="Protocol (HTTP free, WS/SSE/gRPC Pro)">
+  <div class="composer">
+  <select id="protocol" title="Protocol (HTTP free, WS/SSE/gRPC Pro)">
     <option value="http">HTTP</option>
     <option value="websocket">WS</option>
     <option value="sse">SSE</option>
@@ -368,11 +436,12 @@ export class RequestPanelManager {
   </select>
   <select id="method" class="method"></select>
   <input type="text" id="url" placeholder="https://api.example.com/path?key={{apiKey}}" spellcheck="false">
+  <button id="saveBtn" class="ghost" disabled>Save</button>
   <button id="send">Send</button>
-  <button id="saveBtn" class="secondary" disabled>Save</button>
+  </div>
   <div class="layout-switch" role="radiogroup" aria-label="Response position">
-    <button type="button" class="secondary layout-opt${layout === 'bottom' ? ' active' : ''}" data-layout="bottom" aria-pressed="${layout === 'bottom' ? 'true' : 'false'}" title="Response below">Bottom</button>
-    <button type="button" class="secondary layout-opt${layout === 'right' ? ' active' : ''}" data-layout="right" aria-pressed="${layout === 'right' ? 'true' : 'false'}" title="Response to the right">Right</button>
+    <button type="button" class="layout-opt${layout === 'bottom' ? ' active' : ''}" data-layout="bottom" aria-pressed="${layout === 'bottom' ? 'true' : 'false'}" title="Response below">Bottom</button>
+    <button type="button" class="layout-opt${layout === 'right' ? ' active' : ''}" data-layout="right" aria-pressed="${layout === 'right' ? 'true' : 'false'}" title="Response to the right">Right</button>
   </div>
 </div>
 <div class="row muted" style="margin-top:6px">
@@ -559,11 +628,11 @@ export class RequestPanelManager {
 <div class="resp-pane" id="resp-pane">
   <div class="resp-head">Response <span id="resp-badge"></span>
     <span style="flex:1"></span>
-    <button class="secondary hidden" id="ai-explain" title="AI: explain this response (Pro)">✨ Explain</button>
-    <button class="secondary hidden" id="ai-tests" title="AI: generate tests for this response (Pro)">✨ Gen tests</button>
+    <button class="ghost hidden" id="ai-explain" title="AI: explain this response (Pro)">Explain</button>
+    <button class="ghost hidden" id="ai-tests" title="AI: generate tests for this response (Pro)">Gen tests</button>
   </div>
-  <div id="resp-empty" class="muted">Press <b>Send</b> to get a response.</div>
-  <div id="resp-loading" class="hidden muted"><span class="spin">◌</span> Sending…</div>
+  <div id="resp-empty" class="muted empty-hint">Send a request to see a response</div>
+  <div id="resp-loading" class="hidden muted empty-hint"><span class="spin">◌</span> Sending</div>
   <div id="resp-area" class="hidden">
     <div id="resp-meta"></div>
     <div class="subtabs">

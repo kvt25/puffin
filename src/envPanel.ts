@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { TLEnvironment, EnvironmentKV, SecretEntry, genId, now } from './models';
+import { UI_CSS } from './uiTheme';
 
 export interface EnvPanelCallbacks {
   onSave(env: TLEnvironment): Promise<void>;
@@ -101,27 +102,28 @@ function html(): string {
 <head>
 <meta charset="UTF-8">
 <style>
-  body { font-family: var(--vscode-font-family); color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); padding: 12px; font-size: 13px; margin: 0;}
-  input[type=text], input[type=password] { background:var(--vscode-input-background); color:var(--vscode-input-foreground); border:1px solid var(--vscode-panel-border,rgba(128,128,128,.3)); border-radius:3px; padding:5px 7px; font-size:13px; width:100%; }
-  button { background:var(--vscode-button-background); color:var(--vscode-button-foreground); border:none; padding:5px 12px; cursor:pointer; border-radius:3px; font-size:13px;}
-  button.secondary { background:var(--vscode-button-secondaryBackground); color:var(--vscode-button-secondaryForeground);}
+${UI_CSS}
+  body { padding: 20px 22px; max-width: 720px; }
+  input[type=text], input[type=password] { width:100%; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   table { width:100%; border-collapse:collapse; }
-  td { padding:2px 4px; vertical-align:middle; }
+  td { padding:4px 4px; vertical-align:middle; }
   .c1 { width:28px; } .ck { width:30%; } .cv { width:45%; } .cs { width:110px;} .cd { width:30px;}
-  h3 { text-transform:uppercase; opacity:.7; font-size:12px; letter-spacing:.05em; }
-  .muted{opacity:.6;font-size:12px}
-  .hidden{display:none!important}
+  h3 { font-size:15px; font-weight:550; letter-spacing:-0.02em; margin: 0 0 14px; opacity:.85; }
+  .del { padding: 4px 8px; opacity:.45; }
+  .del:hover { opacity:1; background: var(--tl-fill); }
+  p.muted { margin-top: 12px; line-height: 1.45; }
 </style>
 </head>
 <body>
 <h3>Variables</h3>
 <table><tbody id="rows"></tbody></table>
-<div style="margin-top:8px" class="row">
-  <button id="add-var">Add variable</button>
+<div style="margin-top:12px" class="row">
+  <button id="add-var" class="secondary">Add variable</button>
   <button id="add-secret" class="secondary">Add secret</button>
 </div>
-<p class="muted">Secrets are stored in VS Code's encrypted storage — never written to the data file. Leave a secret's value empty to keep the stored one.</p>
-<div class="row" style="margin-top:14px"><button id="save">Save Environment</button></div>
+<p class="muted">Secrets stay in VS Code encrypted storage — never written to the data file. Leave a secret value empty to keep the stored one.</p>
+<div class="row" style="margin-top:18px"><button id="save">Save</button></div>
 
 <script>
   const vscode = acquireVsCodeApi();
