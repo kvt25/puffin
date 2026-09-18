@@ -1,4 +1,4 @@
-// Thunder Pro — protocol dispatcher (vscode-free).
+// Puffin — protocol dispatcher (vscode-free).
 import { TLRequest, protocolOf } from '../models';
 import { sendRequest, SendOptions, SendResult } from '../sender';
 import { sendWebSocketRequest } from './websocket';

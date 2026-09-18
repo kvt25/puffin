@@ -1,4 +1,4 @@
-// Thunder Pro — license validation core (vscode-free, shared by extension + CLI).
+// Puffin — license validation core (vscode-free, shared by extension + CLI).
 // The extension wraps this with SecretStorage caching in src/license.ts.
 
 export type LicenseTierCore = 'free' | 'trial' | 'pro';
@@ -38,9 +38,9 @@ export async function validateViaWorker(
   }
 }
 
-/** Dev/offline fallback when no worker is configured: accept TL-TEST-* keys as Pro. */
+/** Dev/offline fallback when no worker is configured: accept PF-TEST-* keys as Pro. */
 export function validateOfflineDevKey(licenseKey: string): WorkerValidation | null {
-  if (/^TL-TEST-/i.test(licenseKey.trim())) {
+  if (/^PF-TEST-/i.test(licenseKey.trim())) {
     return { valid: true, tier: 'pro', email: 'dev@localhost' };
   }
   return null;

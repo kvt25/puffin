@@ -1,4 +1,4 @@
-// Thunder Pro — shared data model
+// Puffin — shared data model
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'TRACE';
 

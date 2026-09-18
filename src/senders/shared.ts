@@ -1,4 +1,4 @@
-// Thunder Pro — sender shared helpers (vscode-free).
+// Puffin — sender shared helpers (vscode-free).
 // Small VarEngine-based resolvers reused by WS/SSE/gRPC senders.
 // (HTTP keeps its own inline resolution in sender.ts to avoid regressions.)
 

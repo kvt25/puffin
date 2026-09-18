@@ -1,4 +1,4 @@
-// Thunder Pro — CLI report rendering (vscode-free). Pro.
+// Puffin — CLI report rendering (vscode-free). Pro.
 import { RunnerRunReport } from './runner';
 
 export function exitCodeFor(report: RunnerRunReport): 0 | 1 {

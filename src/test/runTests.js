@@ -1,4 +1,4 @@
-// Standalone functional test suite for Thunder Pro core logic.
+// Standalone functional test suite for Puffin core logic.
 // Runs on plain node against compiled out/ — no VS Code instance required.
 // Includes a LIVE HTTP smoke test against httpbin.org-style local endpoints.
 const assert = require('assert');
@@ -56,7 +56,7 @@ async function main() {
   await test('handles multiline backslash command', () => {
     const r = parseCurl([
       `curl 'https://api.github.com/users/octocat' \\`,
-      `  -H 'User-Agent: thunder-pro' \\`,
+      `  -H 'User-Agent: puffin' \\`,
       `  -H 'Accept: application/vnd.github+json'`
     ].join('\n'));
     assert.strictEqual(r.method, 'GET');
@@ -526,7 +526,7 @@ async function main() {
   console.log('\n== Pro: license core ==');
   await test('dev-key offline check', () => {
     const { validateOfflineDevKey } = require('../../out/licenseCore');
-    assert.ok(validateOfflineDevKey('TL-TEST-abc')?.valid);
+    assert.ok(validateOfflineDevKey('PF-TEST-abc')?.valid);
     assert.strictEqual(validateOfflineDevKey('nope'), null);
   });
 

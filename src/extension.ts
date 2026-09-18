@@ -31,10 +31,10 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       if (upgradeNoticeShown) return;
       upgradeNoticeShown = true;
       void vscode.window.showInformationMessage(
-        'Git-native multi-file storage is a Thunder Pro Pro feature. Using single-file storage for now.',
+        'Git-native multi-file storage is a Puffin Pro feature. Using single-file storage for now.',
         'Activate License'
       ).then(choice => {
-        if (choice === 'Activate License') void vscode.commands.executeCommand('thunderPro.activateLicense');
+        if (choice === 'Activate License') void vscode.commands.executeCommand('puffin.activateLicense');
       });
     }
   }));
@@ -62,20 +62,20 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     get: (k) => Promise.resolve(ctx.secrets.get(k)),
     store: (k, v) => Promise.resolve(ctx.secrets.store(k, v))
   });
-  if (vscode.workspace.getConfiguration('thunderPro').get<boolean>('rememberCookies', true)) {
+  if (vscode.workspace.getConfiguration('puffin').get<boolean>('rememberCookies', true)) {
     await cookieJar.load();
   }
 
   const secretGet = async (id: string): Promise<string | undefined> => ctx.secrets.get(keyFor(id));
   const secretSet = async (id: string, value: string) => { await ctx.secrets.store(keyFor(id), value); return id; };
   const secretDelete = async (id: string) => { await ctx.secrets.delete(keyFor(id)); };
-  function keyFor(id: string): string { return `thunderpro.secret.${id}`; }
+  function keyFor(id: string): string { return `puffin.secret.${id}`; }
 
   // ---------------- license (Solo Pro) ----------------
   async function refreshLicenseState(): Promise<LicenseState> {
     const beforePath = store.filePath;
     licenseState = await loadLicenseState(ctx);
-    await vscode.commands.executeCommand('setContext', 'thunderPro.isPro', isProState(licenseState));
+    await vscode.commands.executeCommand('setContext', 'puffin.isPro', isProState(licenseState));
     refreshLicenseUi();
     // Storage adapter may flip between single-file and directory once Pro is known.
     if (store.filePath !== beforePath) {
@@ -104,8 +104,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   );
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90);
-  status.command = 'thunderPro.setActiveEnvironment';
-  status.name = 'Thunder Pro Environment';
+  status.command = 'puffin.setActiveEnvironment';
+  status.name = 'Puffin Environment';
   ctx.subscriptions.push(status);
 
   function activeEnvName(): string {
@@ -115,32 +115,32 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   function refreshEnvUi(): void {
     const name = activeEnvName();
     status.text = name ? `$(symbol-parameter) ${name}` : '$(circle-slash) no env';
-    status.tooltip = 'Thunder Pro — click to switch environment';
+    status.tooltip = 'Puffin — click to switch environment';
     status.show();
     void panels.broadcastEnv(name);
   }
   refreshEnvUi();
 
   const licenseStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 89);
-  licenseStatus.command = 'thunderPro.manageLicense';
-  licenseStatus.name = 'Thunder Pro License';
+  licenseStatus.command = 'puffin.manageLicense';
+  licenseStatus.name = 'Puffin License';
   ctx.subscriptions.push(licenseStatus);
 
   function refreshLicenseUi(): void {
     const s = licenseState;
     if (s.tier === 'pro') {
       licenseStatus.text = '$(verified) PRO';
-      licenseStatus.tooltip = s.email ? `Thunder Pro Pro (${s.email}) — click for license details` : 'Thunder Pro Pro — click for license details';
+      licenseStatus.tooltip = s.email ? `Puffin Pro (${s.email}) — click for license details` : 'Puffin Pro — click for license details';
     } else if (s.tier === 'trial') {
       licenseStatus.text = `$(key) Trial ${s.daysLeft ?? ''}d`.trim();
-      licenseStatus.tooltip = 'Thunder Pro trial — click to activate Pro';
-      licenseStatus.command = 'thunderPro.activateLicense';
+      licenseStatus.tooltip = 'Puffin trial — click to activate Pro';
+      licenseStatus.command = 'puffin.activateLicense';
     } else {
       licenseStatus.text = '$(key) Free';
-      licenseStatus.tooltip = 'Thunder Pro Free — click to activate Pro';
-      licenseStatus.command = 'thunderPro.activateLicense';
+      licenseStatus.tooltip = 'Puffin Free — click to activate Pro';
+      licenseStatus.command = 'puffin.activateLicense';
     }
-    if (s.tier === 'pro') licenseStatus.command = 'thunderPro.manageLicense';
+    if (s.tier === 'pro') licenseStatus.command = 'puffin.manageLicense';
     licenseStatus.show();
   }
 
@@ -149,7 +149,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
 
   // ---------------- helpers ----------------
   function cfg(): { timeoutMs: number; followRedirects: boolean; rememberCookies: boolean; oauth2Port: number } {
-    const c = vscode.workspace.getConfiguration('thunderPro');
+    const c = vscode.workspace.getConfiguration('puffin');
     return {
       timeoutMs: c.get<number>('requestTimeoutMs', 30000),
       followRedirects: c.get<boolean>('followRedirects', true),
@@ -185,7 +185,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     if (protocolOf(req) !== 'http' && !await requirePro(ctx, getLicenseState, `${protocolLabel(protocolOf(req))} requests`)) {
       const gated: SendResultLike = {
         request: { method: req.method, url: req.url, headers: {} },
-        error: 'This protocol requires Thunder Pro Pro.',
+        error: 'This protocol requires Puffin Pro.',
         timeline: [], tests: [], scriptLogs: []
       };
       await panels.postStatus(req.id, 'idle');
@@ -328,39 +328,39 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }
 
   // ---------------- commands: requests & collections ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.focus', () => {
-    void vscode.commands.executeCommand('thunderPro.sidebar.focus');
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.focus', () => {
+    void vscode.commands.executeCommand('puffin.sidebar.focus');
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.refresh', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.refresh', async () => {
     await store.load();
     sidebar.refresh();
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.newCollection', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.newCollection', async () => {
     const name = await vscode.window.showInputBox({ prompt: 'Collection name' });
     if (name?.trim()) { await store.addCollection(name.trim()); }
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.newRequest', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.newRequest', async (arg?: any) => {
     let parentId: string | undefined;
     if (typeof arg === 'string') parentId = arg;
     else if (arg && typeof arg === 'object') {
       if (arg.node) parentId = arg.node.id; else if (!parentId) parentId = arg.col?.root.id;
     }
     if (!parentId) {
-      const lastId = ctx.workspaceState.get<string>('thunderPro.lastCollectionId');
+      const lastId = ctx.workspaceState.get<string>('puffin.lastCollectionId');
       const col = (lastId ? store.findCollection(lastId) : undefined) || store.collections[0] || await store.addCollection('My Collection');
       parentId = col.root.id;
     }
     const folder = store.findFolder(parentId);
-    if (folder) await ctx.workspaceState.update('thunderPro.lastCollectionId', folder.col.id);
+    if (folder) await ctx.workspaceState.update('puffin.lastCollectionId', folder.col.id);
     const req = newRequestShell('New Request');
     await store.addChild(parentId, req);
     await openRequestEditor(req.id);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.newFolder', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.newFolder', async (arg?: any) => {
     let parentId: string | undefined;
     if (typeof arg === 'string') parentId = arg;
     else if (arg && typeof arg === 'object') parentId = arg.node?.id || arg.col?.root.id;
@@ -375,7 +375,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     await store.addChild(parentId, folder);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.openRequest', async (requestId: string) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.openRequest', async (requestId: string) => {
     await openRequestEditor(requestId);
   }));
 
@@ -402,7 +402,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return uris?.[0]?.fsPath;
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.sendRequest', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.sendRequest', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.node?.id || arg?.req?.id;
     if (!id) return;
     const found = store.findRequest(id);
@@ -411,7 +411,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }));
 
   ['renameRequest', 'renameFolder'].forEach(cmd =>
-    ctx.subscriptions.push(vscode.commands.registerCommand(`thunderPro.${cmd}`, async (arg?: any) => {
+    ctx.subscriptions.push(vscode.commands.registerCommand(`puffin.${cmd}`, async (arg?: any) => {
       const id = typeof arg === 'string' ? arg : arg?.node?.id;
       if (!id) return;
       const loc = store.locate(id);
@@ -422,12 +422,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }))
   );
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.duplicateRequest', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.duplicateRequest', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.node?.id;
     if (id) await store.duplicateNode(id);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.deleteRequest', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.deleteRequest', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.node?.id;
     if (!id) return;
     const loc = store.locate(id);
@@ -437,7 +437,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     if (yes === 'Delete') await store.deleteNode(id);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.deleteFolder', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.deleteFolder', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.node?.id;
     if (!id) return;
     const loc = store.locate(id);
@@ -455,7 +455,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return n;
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.moveRequest', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.moveRequest', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.node?.id;
     if (!id) return;
     const dest = await pickTargetQuickPick('Move to…');
@@ -482,19 +482,19 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return pick ? { colId: pick.colId, parentId: pick.parentId } : undefined;
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.renameCollection', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.renameCollection', async (arg?: any) => {
     const col = resolveCollectionArg(arg);
     if (!col) return;
     const name = await vscode.window.showInputBox({ prompt: 'New collection name', value: col.name });
     if (name?.trim()) await store.renameCollection(col, name.trim());
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.duplicateCollection', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.duplicateCollection', async (arg?: any) => {
     const col = resolveCollectionArg(arg);
     if (col) await store.duplicateCollection(col.id);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.deleteCollection', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.deleteCollection', async (arg?: any) => {
     const col = resolveCollectionArg(arg);
     if (!col) return;
     const yes = await vscode.window.showWarningMessage(
@@ -508,7 +508,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return undefined;
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.exportCollection', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.exportCollection', async (arg?: any) => {
     const col = resolveCollectionArg(arg) || await pickCollection('Export which collection?');
     if (!col) return;
     const json = exportToPostmanV21(col, store.environments);
@@ -523,7 +523,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }));
 
   // ---------------- runner ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.runCollection', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.runCollection', async (arg?: any) => {
     const col = resolveCollectionArg(arg) || await pickCollection('Run which collection?');
     if (!col) return;
 
@@ -601,7 +601,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }
 
   // ---------------- environments ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.newEnvironment', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.newEnvironment', async () => {
     const name = await vscode.window.showInputBox({ prompt: 'Environment name (e.g. staging)' });
     if (name?.trim()) {
       const env = await store.addEnvironment(name.trim());
@@ -609,7 +609,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.editEnvironment', async (envId?: string) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.editEnvironment', async (envId?: string) => {
     const id = envId || await pickEnvironment('Edit which environment?');
     if (id) await openEnvEditor(id);
   }));
@@ -631,7 +631,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return pick?.id;
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.setActiveEnvironment', async (envId?: unknown) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.setActiveEnvironment', async (envId?: unknown) => {
     if (typeof envId === 'string') {
       await store.saveActiveEnvironment(envId || null);
       refreshEnvUi();
@@ -648,17 +648,17 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.window.showInformationMessage(`Active environment: ${activeEnvName() || 'none'}`);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.clearActiveEnvironment', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.clearActiveEnvironment', async () => {
     await store.saveActiveEnvironment(null);
     refreshEnvUi();
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.duplicateEnvironment', async (envId?: string) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.duplicateEnvironment', async (envId?: string) => {
     const id = envId || await pickEnvironment('Duplicate which environment?');
     if (id) await store.duplicateEnvironment(id);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.deleteEnvironment', async (envId?: string) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.deleteEnvironment', async (envId?: string) => {
     const id = envId || await pickEnvironment('Delete which environment?');
     if (!id) return;
     const env = store.findEnvironment(id);
@@ -667,7 +667,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }));
 
   // ---------------- imports ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.importCurl', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importCurl', async () => {
     const clip = await vscode.env.clipboard.readText();
     const cmd = await vscode.window.showInputBox({
       prompt: 'Paste cURL command', value: clip.startsWith('curl') ? clip : '',
@@ -677,7 +677,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     await importCurlToStore(cmd);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.importFromEditorSelection', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importFromEditorSelection', async () => {
     const ed = vscode.window.activeTextEditor;
     if (!ed || ed.selection.isEmpty) return;
     await importCurlToStore(ed.document.getText(ed.selection));
@@ -708,7 +708,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.importPostman', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importPostman', async () => {
     const uris = await vscode.window.showOpenDialog({
       canSelectMany: true, title: 'Select Postman collection/environment JSON files',
       filters: { JSON: ['json'] }
@@ -730,7 +730,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     );
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.importThunderClient', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importThunderClient', async () => {
     const existing = store.collections.filter(c => c.name === 'Thunder Client' || c.name.startsWith('Thunder Client '));
     let replace = false;
     if (existing.length) {
@@ -751,7 +751,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.window.showInformationMessage(`Imported ${n} request(s) from Thunder Client.`);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.importOpenApi', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importOpenApi', async () => {
     if (!await requirePro(ctx, getLicenseState, 'OpenAPI import')) return;
     const uris = await vscode.window.showOpenDialog({
       canSelectMany: true, title: 'Select OpenAPI 3 JSON/YAML files',
@@ -772,7 +772,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     );
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.exportOpenApi', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.exportOpenApi', async (arg?: any) => {
     if (!await requirePro(ctx, getLicenseState, 'OpenAPI export')) return;
     const col = resolveCollectionArg(arg) || await pickCollection('Export which collection as OpenAPI?');
     if (!col) return;
@@ -789,9 +789,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }));
 
   // ---------------- AI (BYOK, Pro) ----------------
-  const AI_SECRET_KEY = 'thunderpro.aiKey';
+  const AI_SECRET_KEY = 'puffin.aiKey';
   async function aiOptions(): Promise<{ provider: any; model: string; baseUrl?: string; apiKey: string } | undefined> {
-    const c = vscode.workspace.getConfiguration('thunderPro');
+    const c = vscode.workspace.getConfiguration('puffin');
     const provider = c.get<string>('aiProvider', 'openai');
     const model = c.get<string>('aiModel', 'gpt-4o-mini') || 'gpt-4o-mini';
     const baseUrl = (c.get<string>('aiBaseUrl') || '').trim() || undefined;
@@ -802,7 +802,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         'No AI key configured. Set one to use Pro AI features (stored securely, never in the data file).',
         'Set AI Key'
       );
-      if (set === 'Set AI Key') void vscode.commands.executeCommand('thunderPro.setAiKey');
+      if (set === 'Set AI Key') void vscode.commands.executeCommand('puffin.setAiKey');
       return undefined;
     }
     return { provider, model, baseUrl, apiKey };
@@ -826,7 +826,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     };
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.setAiKey', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.setAiKey', async () => {
     if (!await requirePro(ctx, getLicenseState, 'AI features')) return;
     const key = await vscode.window.showInputBox({
       prompt: 'Enter your AI API key (stored in VS Code encrypted storage)',
@@ -839,7 +839,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.window.showInformationMessage('AI key saved securely.');
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.aiExplainResponse', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.aiExplainResponse', async () => {
     if (!await requirePro(ctx, getLicenseState, 'AI explain')) return;
     const input = aiInputFromLastSent();
     const opts = input ? await aiOptions() : undefined;
@@ -859,7 +859,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     });
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.aiGenerateTests', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.aiGenerateTests', async () => {
     if (!await requirePro(ctx, getLicenseState, 'AI test generation')) return;
     const input = aiInputFromLastSent();
     const opts = input ? await aiOptions() : undefined;
@@ -889,7 +889,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }));
 
   // ---------------- code generation / copy as curl ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.generateCode', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.generateCode', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.node?.id;
     const found = id ? store.findRequest(id) : undefined;
     if (!found) return;
@@ -938,7 +938,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.copyRequestAsCurl', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.copyRequestAsCurl', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.node?.id;
     const found = id ? store.findRequest(id) : undefined;
     if (!found) return;
@@ -963,7 +963,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.window.showInformationMessage('Copied as cURL.');
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.setAuthForRequest', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.setAuthForRequest', async () => {
     vscode.window.showInformationMessage('Use the Auth tab inside the request editor.');
   }));
 
@@ -991,7 +991,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }
 
   // ---------------- history ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.openHistoryEntry', async (entryId?: string) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.openHistoryEntry', async (entryId?: string) => {
     const entry = store.history.find(h => h.id === entryId);
     if (!entry) return;
     if (entry.requestId && store.findRequest(entry.requestId)) {
@@ -1010,7 +1010,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.replayHistory', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.replayHistory', async (arg?: any) => {
     const entryId = typeof arg === 'string' ? arg : arg?.entry?.id;
     const entry = store.history.find(h => h.id === entryId);
     if (!entry) return;
@@ -1024,19 +1024,19 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.deleteHistoryEntry', async (arg?: any) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.deleteHistoryEntry', async (arg?: any) => {
     const id = typeof arg === 'string' ? arg : arg?.entry?.id;
     if (id) await store.deleteHistoryEntry(id);
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.clearHistory', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.clearHistory', async () => {
     await store.clearHistory();
   }));
 
   // ---------------- license commands ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.activateLicense', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.activateLicense', async () => {
     const key = await vscode.window.showInputBox({
-      prompt: 'Enter your Thunder Pro Pro license key',
+      prompt: 'Enter your Puffin Pro license key',
       password: true,
       ignoreFocusOut: true,
       placeHolder: 'TL-XXXX-XXXX-XXXX'
@@ -1044,7 +1044,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     if (!key?.trim()) return;
     const result = await activateLicense(ctx, key.trim());
     licenseState = result.state;
-    await vscode.commands.executeCommand('setContext', 'thunderPro.isPro', isProState(licenseState));
+    await vscode.commands.executeCommand('setContext', 'puffin.isPro', isProState(licenseState));
     refreshLicenseUi();
     sidebar.refresh();
     void panels.broadcastLicense(licenseState);
@@ -1055,18 +1055,18 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.deactivateLicense', async () => {
-    const yes = await vscode.window.showWarningMessage('Deactivate Thunder Pro Pro on this machine?', { modal: true }, 'Deactivate');
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.deactivateLicense', async () => {
+    const yes = await vscode.window.showWarningMessage('Deactivate Puffin Pro on this machine?', { modal: true }, 'Deactivate');
     if (yes !== 'Deactivate') return;
     licenseState = await deactivateLicense(ctx);
-    await vscode.commands.executeCommand('setContext', 'thunderPro.isPro', isProState(licenseState));
+    await vscode.commands.executeCommand('setContext', 'puffin.isPro', isProState(licenseState));
     refreshLicenseUi();
     sidebar.refresh();
     void panels.broadcastLicense(licenseState);
-    vscode.window.showInformationMessage('License deactivated. You are now on Thunder Pro Free.');
+    vscode.window.showInformationMessage('License deactivated. You are now on Puffin Free.');
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.manageLicense', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.manageLicense', async () => {
     const s = await refreshLicenseState();
     const detail = s.tier === 'pro'
       ? `Pro active${s.email ? ` (${s.email})` : ''}${s.offline ? ' — offline grace' : ''}.`
@@ -1079,18 +1079,18 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         { label: '$(circle-slash) Deactivate License', id: 'deactivate' },
         { label: '$(info) Close', id: 'close' }
       ],
-      { placeHolder: `Thunder Pro license — ${detail}` }
+      { placeHolder: `Puffin license — ${detail}` }
     );
-    if (pick?.id === 'activate') void vscode.commands.executeCommand('thunderPro.activateLicense');
-    if (pick?.id === 'deactivate') void vscode.commands.executeCommand('thunderPro.deactivateLicense');
+    if (pick?.id === 'activate') void vscode.commands.executeCommand('puffin.activateLicense');
+    if (pick?.id === 'deactivate') void vscode.commands.executeCommand('puffin.deactivateLicense');
   }));
 
   // Re-validate when license settings change
   ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
-    if (e.affectsConfiguration('thunderPro.licenseKey') || e.affectsConfiguration('thunderPro.licenseWorkerUrl')) {
+    if (e.affectsConfiguration('puffin.licenseKey') || e.affectsConfiguration('puffin.licenseWorkerUrl')) {
       void refreshLicenseState();
     }
-    if (e.affectsConfiguration('thunderPro.dataFilePath') || e.affectsConfiguration('thunderPro.storageMode')) {
+    if (e.affectsConfiguration('puffin.dataFilePath') || e.affectsConfiguration('puffin.storageMode')) {
       void (async () => {
         await store.load();
         sidebar.refresh();
@@ -1098,9 +1098,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }));
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('thunderPro.migrateToMultiFile', async () => {
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.migrateToMultiFile', async () => {
     if (!await requirePro(ctx, getLicenseState, 'Git-native multi-file storage')) return;
-    const cfg = vscode.workspace.getConfiguration('thunderPro');
+    const cfg = vscode.workspace.getConfiguration('puffin');
     const custom = (cfg.get<string>('dataFilePath') || '').trim();
     // Default source: current single file (or the configured file)
     const source = custom && custom.endsWith('.json')
@@ -1108,7 +1108,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       : defaultSingleFilePath(ctx);
     const picked = await vscode.window.showOpenDialog({
       canSelectMany: false, canSelectFiles: false, canSelectFolders: true,
-      title: 'Choose a folder for Git-native Thunder Pro storage'
+      title: 'Choose a folder for Git-native Puffin storage'
     });
     if (!picked?.[0]) return;
     const dir = picked[0].fsPath;
@@ -1145,7 +1145,7 @@ function defaultSingleFilePath(ctx: vscode.ExtensionContext): string {
   const dir = ws
     ? path.join(ctx.storageUri?.fsPath || ctx.globalStorageUri.fsPath, ws.uri.fsPath.replace(/[\/:]/g, '_'))
     : ctx.globalStorageUri.fsPath;
-  return path.join(dir, 'thunder-pro-data.json');
+  return path.join(dir, 'puffin-data.json');
 }
 
 function resolveStorageAdapter(
@@ -1153,7 +1153,7 @@ function resolveStorageAdapter(
   getLicense: () => LicenseState,
   opts: { onFreeDirectory?: () => void } = {}
 ): PersistenceAdapter {
-  const cfg = vscode.workspace.getConfiguration('thunderPro');
+  const cfg = vscode.workspace.getConfiguration('puffin');
   const custom = (cfg.get<string>('dataFilePath') || '').trim();
   const modeSetting = (cfg.get<string>('storageMode') || 'auto') as StorageModeSetting;
 

@@ -1,4 +1,4 @@
-// Thunder Pro — data-driven runner input (vscode-free). Pro.
+// Puffin — data-driven runner input (vscode-free). Pro.
 // Parses CSV or JSON files into variable rows: one row = one iteration.
 
 import * as fs from 'fs';

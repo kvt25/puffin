@@ -1,4 +1,4 @@
-// Thunder Pro — Solo Pro license manager (LemonSqueezy + offline grace).
+// Puffin — Solo Pro license manager (LemonSqueezy + offline grace).
 // VS Code-dependent wrapper + vscode-free validation helpers reused by the CLI.
 
 import * as vscode from 'vscode';
@@ -18,21 +18,21 @@ export interface LicenseState {
   offline?: boolean;
 }
 
-export const LICENSE_SECRET_KEY = 'thunderpro.license';
-const LICENSE_CACHE_KEY = 'thunderpro.licenseCache';
-const TRIAL_START_KEY = 'thunderpro.trialStart';
-const INSTANCE_ID_KEY = 'thunderpro.instanceId';
+export const LICENSE_SECRET_KEY = 'puffin.license';
+const LICENSE_CACHE_KEY = 'puffin.licenseCache';
+const TRIAL_START_KEY = 'puffin.trialStart';
+const INSTANCE_ID_KEY = 'puffin.instanceId';
 
 export const GRACE_MS = 7 * 24 * 3600 * 1000;
 export const TRIAL_DAYS = 30;
 
 export function getWorkerUrl(): string {
-  const cfg = vscode.workspace.getConfiguration('thunderPro');
+  const cfg = vscode.workspace.getConfiguration('puffin');
   return (cfg.get<string>('licenseWorkerUrl') || '').trim();
 }
 
 export function getConfiguredKey(): string {
-  const cfg = vscode.workspace.getConfiguration('thunderPro');
+  const cfg = vscode.workspace.getConfiguration('puffin');
   return (cfg.get<string>('licenseKey') || '').trim();
 }
 
@@ -155,7 +155,7 @@ export async function activateLicense(
       return {
         ok: false,
         state: await loadLicenseState(ctx),
-        message: 'No license server configured. Set thunderPro.licenseWorkerUrl, or use a TL-TEST-* key for local dev.'
+        message: 'No license server configured. Set puffin.licenseWorkerUrl, or use a PF-TEST-* key for local dev.'
       };
     }
     await ctx.secrets.store(LICENSE_SECRET_KEY, key);
@@ -188,7 +188,7 @@ export async function deactivateLicense(ctx: vscode.ExtensionContext): Promise<L
   }
   await ctx.secrets.delete(LICENSE_SECRET_KEY);
   // Clear settings key too so secrets don't fight config
-  await vscode.workspace.getConfiguration('thunderPro').update('licenseKey', '', vscode.ConfigurationTarget.Global).then(
+  await vscode.workspace.getConfiguration('puffin').update('licenseKey', '', vscode.ConfigurationTarget.Global).then(
     () => undefined,
     () => undefined
   );
@@ -206,12 +206,12 @@ export async function requirePro(
 ): Promise<boolean> {
   if (isProState(getState())) return true;
   const choice = await vscode.window.showInformationMessage(
-    `${feature} is a Thunder Pro Pro feature. Start a free trial or activate your license.`,
+    `${feature} is a Puffin Pro feature. Start a free trial or activate your license.`,
     'Activate License',
     'Learn More'
   );
   if (choice === 'Activate License') {
-    void vscode.commands.executeCommand('thunderPro.activateLicense');
+    void vscode.commands.executeCommand('puffin.activateLicense');
   } else if (choice === 'Learn More') {
     void vscode.env.openExternal(vscode.Uri.parse('https://github.com/kienvo/thunder-pro#free-vs-pro'));
   }

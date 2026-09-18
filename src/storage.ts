@@ -1,5 +1,5 @@
-// Thunder Pro — storage adapters (vscode-free).
-// Free: single thunder-pro-data.json. Pro: Git-native directory layout.
+// Puffin — storage adapters (vscode-free).
+// Free: single puffin-data.json. Pro: Git-native directory layout.
 
 import * as fs from 'fs';
 import * as path from 'path';

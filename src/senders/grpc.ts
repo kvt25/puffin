@@ -1,4 +1,4 @@
-// Thunder Pro — gRPC sender (Pro, vscode-free). Unary calls only in v1.
+// Puffin — gRPC sender (Pro, vscode-free). Unary calls only in v1.
 // Lazy-loads @grpc/grpc-js + @grpc/proto-loader so HTTP-only installs stay light.
 import * as fs from 'fs';
 import * as path from 'path';
@@ -159,5 +159,5 @@ function lookupService(pkg: any, dotted: string): any {
 function vscodeWorkspaceRoot(): string | undefined {
   // CLI has no vscode; extension passes absolute proto paths when possible.
   // Keep a best-effort env override for both.
-  return process.env.THUNDER_PRO_WORKSPACE || undefined;
+  return process.env.PUFFIN_WORKSPACE || undefined;
 }

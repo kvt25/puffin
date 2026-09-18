@@ -74,7 +74,7 @@ function toSidebarNode(n: Node): SidebarNode {
 }
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
-  static readonly viewType = 'thunderPro.sidebar';
+  static readonly viewType = 'puffin.sidebar';
 
   private view: vscode.WebviewView | undefined;
   private ready = false;
@@ -110,7 +110,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           }
           break;
         case 'tab':
-          await this.ctx.workspaceState.update('thunderPro.sidebarTab', m.tab);
+          await this.ctx.workspaceState.update('puffin.sidebarTab', m.tab);
           break;
         case 'command':
           await vscode.commands.executeCommand(m.command, m.arg);
@@ -154,7 +154,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   }
 
   private snapshot(): SidebarSnapshot {
-    const saved = this.ctx.workspaceState.get<unknown>('thunderPro.sidebarTab');
+    const saved = this.ctx.workspaceState.get<unknown>('puffin.sidebarTab');
     const tab: SidebarTab = isSidebarTab(saved) ? saved : 'collections';
     const lic: LicenseState = this.getLicense?.() || { tier: 'free', cachedAt: 0, lastCheck: 0 };
     return {
@@ -265,10 +265,10 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   .method {
     font-size: 10px; font-weight: 700; width: 42px; flex-shrink: 0; letter-spacing: .02em;
   }
-  .method.GET, .method.HEAD, .method.OPTIONS, .method.TRACE { color: var(--vscode-thunderPro-get, #6bd98a); }
-  .method.POST { color: var(--vscode-thunderPro-post, #f5c26b); }
-  .method.PUT, .method.PATCH { color: var(--vscode-thunderPro-put, #6bb3f5); }
-  .method.DELETE { color: var(--vscode-thunderPro-delete, #f56b6b); }
+  .method.GET, .method.HEAD, .method.OPTIONS, .method.TRACE { color: var(--vscode-puffin-get, #6bd98a); }
+  .method.POST { color: var(--vscode-puffin-post, #f5c26b); }
+  .method.PUT, .method.PATCH { color: var(--vscode-puffin-put, #6bb3f5); }
+  .method.DELETE { color: var(--vscode-puffin-delete, #f56b6b); }
   .method.proto { color: var(--vscode-symbolIcon-variableForeground, #9c7bff); }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid currentColor; opacity: .5; }
   .dot.on { background: var(--vscode-button-background); border-color: var(--vscode-button-background); opacity: 1; }
@@ -313,7 +313,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     opacity: .8; cursor: pointer; background: none; color: inherit; font-family: inherit;
   }
   .license-badge.pro { opacity: 1; border-color: var(--vscode-button-background); color: var(--vscode-button-background); }
-  .license-badge.trial { opacity: 1; border-color: var(--vscode-thunderPro-post, #f5c26b); }
+  .license-badge.trial { opacity: 1; border-color: var(--vscode-puffin-post, #f5c26b); }
 </style>
 </head>
 <body>
@@ -509,48 +509,48 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   function showCtx(x, y, kind, id) {
     const menus = {
       request: [
-        { label: 'Open', command: 'thunderPro.openRequest' },
-        { label: 'Send', command: 'thunderPro.sendRequest' },
+        { label: 'Open', command: 'puffin.openRequest' },
+        { label: 'Send', command: 'puffin.sendRequest' },
         { sep: true },
-        { label: 'Rename', command: 'thunderPro.renameRequest' },
-        { label: 'Duplicate', command: 'thunderPro.duplicateRequest' },
-        { label: 'Move…', command: 'thunderPro.moveRequest' },
-        { label: 'Copy as cURL', command: 'thunderPro.copyRequestAsCurl' },
-        { label: 'Generate Code', command: 'thunderPro.generateCode' },
+        { label: 'Rename', command: 'puffin.renameRequest' },
+        { label: 'Duplicate', command: 'puffin.duplicateRequest' },
+        { label: 'Move…', command: 'puffin.moveRequest' },
+        { label: 'Copy as cURL', command: 'puffin.copyRequestAsCurl' },
+        { label: 'Generate Code', command: 'puffin.generateCode' },
         { sep: true },
-        { label: 'Delete', command: 'thunderPro.deleteRequest' }
+        { label: 'Delete', command: 'puffin.deleteRequest' }
       ],
       folder: [
-        { label: 'New Request', command: 'thunderPro.newRequest' },
-        { label: 'New Folder', command: 'thunderPro.newFolder' },
+        { label: 'New Request', command: 'puffin.newRequest' },
+        { label: 'New Folder', command: 'puffin.newFolder' },
         { sep: true },
-        { label: 'Rename', command: 'thunderPro.renameFolder' },
-        { label: 'Delete', command: 'thunderPro.deleteFolder' }
+        { label: 'Rename', command: 'puffin.renameFolder' },
+        { label: 'Delete', command: 'puffin.deleteFolder' }
       ],
       collection: [
-        { label: 'New Request', command: 'thunderPro.newRequest' },
-        { label: 'New Folder', command: 'thunderPro.newFolder' },
-        { label: 'Run Collection', command: 'thunderPro.runCollection' },
+        { label: 'New Request', command: 'puffin.newRequest' },
+        { label: 'New Folder', command: 'puffin.newFolder' },
+        { label: 'Run Collection', command: 'puffin.runCollection' },
         { sep: true },
-        { label: 'Rename', command: 'thunderPro.renameCollection' },
-        { label: 'Duplicate', command: 'thunderPro.duplicateCollection' },
-        { label: 'Export Postman v2.1', command: 'thunderPro.exportCollection' },
-        { label: 'Export OpenAPI (Pro)', command: 'thunderPro.exportOpenApi' },
+        { label: 'Rename', command: 'puffin.renameCollection' },
+        { label: 'Duplicate', command: 'puffin.duplicateCollection' },
+        { label: 'Export Postman v2.1', command: 'puffin.exportCollection' },
+        { label: 'Export OpenAPI (Pro)', command: 'puffin.exportOpenApi' },
         { sep: true },
-        { label: 'Delete', command: 'thunderPro.deleteCollection' }
+        { label: 'Delete', command: 'puffin.deleteCollection' }
       ],
       env: [
-        { label: 'Set Active', command: 'thunderPro.setActiveEnvironment' },
-        { label: 'Edit', command: 'thunderPro.editEnvironment' },
-        { label: 'Duplicate', command: 'thunderPro.duplicateEnvironment' },
+        { label: 'Set Active', command: 'puffin.setActiveEnvironment' },
+        { label: 'Edit', command: 'puffin.editEnvironment' },
+        { label: 'Duplicate', command: 'puffin.duplicateEnvironment' },
         { sep: true },
-        { label: 'Delete', command: 'thunderPro.deleteEnvironment' }
+        { label: 'Delete', command: 'puffin.deleteEnvironment' }
       ],
       history: [
-        { label: 'Open', command: 'thunderPro.openHistoryEntry' },
-        { label: 'Send Again', command: 'thunderPro.replayHistory' },
+        { label: 'Open', command: 'puffin.openHistoryEntry' },
+        { label: 'Send Again', command: 'puffin.replayHistory' },
         { sep: true },
-        { label: 'Delete', command: 'thunderPro.deleteHistoryEntry' }
+        { label: 'Delete', command: 'puffin.deleteHistoryEntry' }
       ]
     };
     const items = menus[kind];
@@ -589,12 +589,12 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 
   document.getElementById('newReq').addEventListener('click', function () {
     hideMenus();
-    cmd('thunderPro.newRequest');
+    cmd('puffin.newRequest');
   });
   document.getElementById('licenseBadge').addEventListener('click', function () {
     hideMenus();
     const tier = state.snapshot && state.snapshot.license && state.snapshot.license.tier;
-    cmd(tier === 'pro' ? 'thunderPro.manageLicense' : 'thunderPro.activateLicense');
+    cmd(tier === 'pro' ? 'puffin.manageLicense' : 'puffin.activateLicense');
   });
   document.getElementById('newMore').addEventListener('click', function (e) {
     e.stopPropagation();
@@ -602,29 +602,29 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     if (!drop.classList.contains('hidden')) { hideMenus(); return; }
     hideMenus();
     showDrop(document.querySelector('.split'), [
-      { label: 'New Request', command: 'thunderPro.newRequest' },
-      { label: 'New Collection', command: 'thunderPro.newCollection' },
-      { label: 'New Folder', command: 'thunderPro.newFolder' },
+      { label: 'New Request', command: 'puffin.newRequest' },
+      { label: 'New Collection', command: 'puffin.newCollection' },
+      { label: 'New Folder', command: 'puffin.newFolder' },
       { sep: true },
-      { label: 'Import cURL', command: 'thunderPro.importCurl' },
-      { label: 'Import Postman', command: 'thunderPro.importPostman' },
-      { label: 'Import Thunder Client', command: 'thunderPro.importThunderClient' },
-      { label: 'Import OpenAPI (Pro)', command: 'thunderPro.importOpenApi' }
+      { label: 'Import cURL', command: 'puffin.importCurl' },
+      { label: 'Import Postman', command: 'puffin.importPostman' },
+      { label: 'Import Thunder Client', command: 'puffin.importThunderClient' },
+      { label: 'Import OpenAPI (Pro)', command: 'puffin.importOpenApi' }
     ]);
   });
   document.getElementById('extra').addEventListener('click', function (e) {
     e.stopPropagation();
     hideMenus();
     const items = state.tab === 'activity'
-      ? [{ label: 'Clear History', command: 'thunderPro.clearHistory' }]
+      ? [{ label: 'Clear History', command: 'puffin.clearHistory' }]
       : state.tab === 'env'
-        ? [{ label: 'New Environment', command: 'thunderPro.newEnvironment' }]
+        ? [{ label: 'New Environment', command: 'puffin.newEnvironment' }]
         : [
-          { label: 'New Collection', command: 'thunderPro.newCollection' },
-          { label: 'Import cURL', command: 'thunderPro.importCurl' },
-          { label: 'Import Postman', command: 'thunderPro.importPostman' },
-          { label: 'Import Thunder Client', command: 'thunderPro.importThunderClient' },
-          { label: 'Import OpenAPI (Pro)', command: 'thunderPro.importOpenApi' }
+          { label: 'New Collection', command: 'puffin.newCollection' },
+          { label: 'Import cURL', command: 'puffin.importCurl' },
+          { label: 'Import Postman', command: 'puffin.importPostman' },
+          { label: 'Import Thunder Client', command: 'puffin.importThunderClient' },
+          { label: 'Import OpenAPI (Pro)', command: 'puffin.importOpenApi' }
         ];
     showDrop(e.currentTarget, items);
   });
@@ -647,13 +647,13 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     const id = row.getAttribute('data-id');
     if (play) {
       e.stopPropagation();
-      if (play.getAttribute('data-act') === 'send') cmd('thunderPro.sendRequest', id);
-      else cmd('thunderPro.replayHistory', id);
+      if (play.getAttribute('data-act') === 'send') cmd('puffin.sendRequest', id);
+      else cmd('puffin.replayHistory', id);
       return;
     }
-    if (kind === 'request') cmd('thunderPro.openRequest', id);
-    else if (kind === 'history') cmd('thunderPro.openHistoryEntry', id);
-    else if (kind === 'env') cmd('thunderPro.setActiveEnvironment', id);
+    if (kind === 'request') cmd('puffin.openRequest', id);
+    else if (kind === 'history') cmd('puffin.openHistoryEntry', id);
+    else if (kind === 'env') cmd('puffin.setActiveEnvironment', id);
     else if (kind === 'collection' || kind === 'folder') {
       if (kind === 'collection') {
         state.expanded[id] = state.expanded[id] === false ? true : false;
@@ -674,7 +674,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   document.getElementById('list').addEventListener('dblclick', function (e) {
     const row = e.target.closest('.row');
     if (!row) return;
-    if (row.getAttribute('data-kind') === 'env') cmd('thunderPro.editEnvironment', row.getAttribute('data-id'));
+    if (row.getAttribute('data-kind') === 'env') cmd('puffin.editEnvironment', row.getAttribute('data-id'));
   });
 
   (function bindDrag() {

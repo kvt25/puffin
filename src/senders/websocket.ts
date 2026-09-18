@@ -1,4 +1,4 @@
-// Thunder Pro — WebSocket sender (Pro, vscode-free).
+// Puffin — WebSocket sender (Pro, vscode-free).
 import { TLRequest } from '../models';
 import { SendOptions, SendResult } from '../sender';
 import { resolveHeaders, resolveBasicAuthHeader } from './shared';

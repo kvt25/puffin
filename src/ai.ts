@@ -1,4 +1,4 @@
-// Thunder Pro — BYOK AI helper (vscode-free fetch wrapper). Pro.
+// Puffin — BYOK AI helper (vscode-free fetch wrapper). Pro.
 // No credits, no backend: the user brings their own OpenAI-compatible or Anthropic key.
 
 export type AiProvider = 'openai' | 'anthropic' | 'custom';
@@ -40,7 +40,7 @@ function endpointFor(opts: AiOptions): { url: string; headers: Record<string, st
 }
 
 export async function chat(opts: AiOptions, messages: AiChatMessage[]): Promise<string> {
-  if (!opts.apiKey) throw new Error('No AI key configured. Run "Thunder Pro: Set AI Key" first.');
+  if (!opts.apiKey) throw new Error('No AI key configured. Run "Puffin: Set AI Key" first.');
   const { url, headers, body } = endpointFor(opts);
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), opts.timeoutMs || 45000);

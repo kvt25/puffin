@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#E8B93E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-  <!-- lightning bolt over request lines -->
-  <path d="M13 2 L5 13 H10 L9 22 L19 9 H13.5 Z" fill="#E8B93E" stroke="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#D7E2DE">
+  <!-- Monochrome puffin mark. VS Code tints this for the activity bar. -->
+  <path d="M15.1 8.2L22.5 11.1c.35.14.42.58.12.78l-6.9 4.15c-.28.17-.64-.05-.58-.38l.55-3.05z"/>
+  <path fill-rule="evenodd" d="M10.1 4.15a7.15 7.15 0 1 1 0 14.3 7.15 7.15 0 0 1 0-14.3zm2.25 5.2a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8z"/>
 </svg>

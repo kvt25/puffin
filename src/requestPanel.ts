@@ -21,7 +21,7 @@ export class RequestPanelManager {
 
   constructor(private ctx: vscode.ExtensionContext) {
     ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('thunderPro.responseLayout')) void this.broadcastWorkspace();
+      if (e.affectsConfiguration('puffin.responseLayout')) void this.broadcastWorkspace();
     }));
   }
 
@@ -38,7 +38,7 @@ export class RequestPanelManager {
     }
 
     const panel = vscode.window.createWebviewPanel(
-      'thunderPro.request',
+      'puffin.request',
       `${req.protocol && req.protocol !== 'http' ? req.protocol.toUpperCase() : req.method} ${req.name}`,
       vscode.ViewColumn.One,
       {
@@ -100,7 +100,7 @@ export class RequestPanelManager {
         }
         case 'set-layout': {
           const layout = parseLayout(m.layout);
-          await vscode.workspace.getConfiguration('thunderPro').update(
+          await vscode.workspace.getConfiguration('puffin').update(
             'responseLayout', layout, vscode.ConfigurationTarget.Global
           );
           break;
@@ -112,15 +112,15 @@ export class RequestPanelManager {
           break;
         }
         case 'activate-license': {
-          void vscode.commands.executeCommand('thunderPro.activateLicense');
+          void vscode.commands.executeCommand('puffin.activateLicense');
           break;
         }
         case 'ai-explain': {
-          void vscode.commands.executeCommand('thunderPro.aiExplainResponse');
+          void vscode.commands.executeCommand('puffin.aiExplainResponse');
           break;
         }
         case 'ai-gen-tests': {
-          void vscode.commands.executeCommand('thunderPro.aiGenerateTests');
+          void vscode.commands.executeCommand('puffin.aiGenerateTests');
           break;
         }
       }
@@ -447,7 +447,7 @@ export class RequestPanelManager {
 
 <div class="pane" id="pane-protocol">
   <div id="proto-lock" class="hidden" style="margin-bottom:8px">
-    <span class="muted">WebSocket / SSE / gRPC are Thunder Pro Pro features.</span>
+    <span class="muted">WebSocket / SSE / gRPC are Puffin Pro features.</span>
     <button class="secondary" id="proto-activate" style="margin-left:8px">Activate Pro</button>
   </div>
   <div data-proto="websocket" class="hidden">
@@ -1310,7 +1310,7 @@ export class RequestPanelManager {
 }
 
 function currentLayout(): ResponseLayout {
-  return parseLayout(vscode.workspace.getConfiguration('thunderPro').get<string>('responseLayout'));
+  return parseLayout(vscode.workspace.getConfiguration('puffin').get<string>('responseLayout'));
 }
 
 function parseLayout(v: unknown): ResponseLayout {
@@ -1318,7 +1318,7 @@ function parseLayout(v: unknown): ResponseLayout {
 }
 
 function splitPctKey(layout: ResponseLayout): string {
-  return layout === 'right' ? 'thunderPro.splitPct.right' : 'thunderPro.splitPct.bottom';
+  return layout === 'right' ? 'puffin.splitPct.right' : 'puffin.splitPct.bottom';
 }
 
 function clampSplitPct(n: unknown): number {

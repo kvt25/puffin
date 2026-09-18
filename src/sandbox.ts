@@ -213,7 +213,7 @@ export async function runScripts(input: RunScriptsInput): Promise<ScriptContextR
       Buffer: undefined
     };
     const context = vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } });
-    await vm.runInContext(code, context, { timeout: 3000, filename: `thunder-pro-${phase}-script.js` });
+    await vm.runInContext(code, context, { timeout: 3000, filename: `puffin-${phase}-script.js` });
   };
 
   for (const c of input.preRequestCode || []) await runOne(c, 'pre');

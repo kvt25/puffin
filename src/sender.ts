@@ -51,7 +51,7 @@ export class CookieJar {
   constructor(private kv: KeyValueStore) {}
 
   async load(): Promise<void> {
-    const raw = await this.kv.get('thunderpro.cookies');
+    const raw = await this.kv.get('puffin.cookies');
     try {
       const obj = JSON.parse(raw || '{}');
       this.jar = new Map(Object.entries(obj).map(([k, v]) => [k, new Map(Object.entries(v as Record<string, string>))]));
@@ -63,7 +63,7 @@ export class CookieJar {
   async save(): Promise<void> {
     const obj: Record<string, Record<string, string>> = {};
     for (const [host, m] of this.jar) obj[host] = Object.fromEntries(m);
-    await this.kv.store('thunderpro.cookies', JSON.stringify(obj));
+    await this.kv.store('puffin.cookies', JSON.stringify(obj));
   }
 
   storeFromResponse(url: string, headers: Record<string, string>): void {
@@ -550,15 +550,15 @@ export async function oauth2AuthorizationCode(
       const u = new URL(req.url || '/', `http://127.0.0.1:${cfg.callbackPort}`);
       res.setHeader('Content-Type', 'text/html');
       if (u.searchParams.get('error')) {
-        res.end(`<h2>Thunder Pro</h2><p>Authorization failed: ${escapeHtml(u.searchParams.get('error') || '')}</p>`);
+        res.end(`<h2>Puffin</h2><p>Authorization failed: ${escapeHtml(u.searchParams.get('error') || '')}</p>`);
         reject(new Error(`Provider returned: ${u.searchParams.get('error')} ${u.searchParams.get('error_description') || ''}`));
         return;
       }
       if (u.searchParams.get('state') !== state) {
-        res.end('<h2>Thunder Pro</h2><p>state mismatch — ignoring.</p>');
+        res.end('<h2>Puffin</h2><p>state mismatch — ignoring.</p>');
         return;
       }
-      res.end('<h2>Thunder Pro</h2><p>Login complete — you can close this tab and return to VS Code.</p>');
+      res.end('<h2>Puffin</h2><p>Login complete — you can close this tab and return to VS Code.</p>');
       const code = u.searchParams.get('code');
       if (code) resolve(code); else reject(new Error('No code in OAuth callback'));
     });

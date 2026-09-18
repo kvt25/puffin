@@ -1,6 +1,6 @@
 {
-  "name": "thunder-pro",
-  "displayName": "Thunder Pro",
+  "name": "puffin",
+  "displayName": "Puffin",
   "description": "Lightweight REST client for VS Code — free unlimited HTTP collections, envs, scripts and runner. Pro: WebSocket/SSE/gRPC, CLI/CI, Git-native sync, data-driven runs, OpenAPI, BYOK AI.",
   "version": "1.0.0",
   "publisher": "kienvo",
@@ -18,347 +18,347 @@
   "activationEvents": [],
   "main": "./out/extension.js",
   "bin": {
-    "thunder-pro": "./out/cli.js"
+    "puffin": "./out/cli.js"
   },
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "thunder-pro-sidebar",
-          "title": "Thunder Pro",
+          "id": "puffin-sidebar",
+          "title": "Puffin",
           "icon": "media/sidebar.svg"
         }
       ]
     },
     "views": {
-      "thunder-pro-sidebar": [
+      "puffin-sidebar": [
         {
           "type": "webview",
-          "id": "thunderPro.sidebar",
-          "name": "Thunder Pro",
+          "id": "puffin.sidebar",
+          "name": "Puffin",
           "retainContextWhenHidden": true
         }
       ]
     },
     "commands": [
       {
-        "command": "thunderPro.focus",
+        "command": "puffin.focus",
         "title": "Focus",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.newCollection",
+        "command": "puffin.newCollection",
         "title": "New Collection",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(add)"
       },
       {
-        "command": "thunderPro.newRequest",
+        "command": "puffin.newRequest",
         "title": "New Request",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(add)"
       },
       {
-        "command": "thunderPro.newFolder",
+        "command": "puffin.newFolder",
         "title": "New Folder",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(new-folder)"
       },
       {
-        "command": "thunderPro.newEnvironment",
+        "command": "puffin.newEnvironment",
         "title": "Create Environment",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(add)"
       },
       {
-        "command": "thunderPro.sendRequest",
+        "command": "puffin.sendRequest",
         "title": "Send Request",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(play)"
       },
       {
-        "command": "thunderPro.openRequest",
+        "command": "puffin.openRequest",
         "title": "Open Request",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.renameRequest",
+        "command": "puffin.renameRequest",
         "title": "Rename Request",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.duplicateRequest",
+        "command": "puffin.duplicateRequest",
         "title": "Duplicate Request",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.deleteRequest",
+        "command": "puffin.deleteRequest",
         "title": "Delete Request",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.renameFolder",
+        "command": "puffin.renameFolder",
         "title": "Rename Folder",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.deleteFolder",
+        "command": "puffin.deleteFolder",
         "title": "Delete Folder",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.moveRequest",
+        "command": "puffin.moveRequest",
         "title": "Move Request to Collection/Folder…",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.renameCollection",
+        "command": "puffin.renameCollection",
         "title": "Rename Collection",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.duplicateCollection",
+        "command": "puffin.duplicateCollection",
         "title": "Duplicate Collection",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.deleteCollection",
+        "command": "puffin.deleteCollection",
         "title": "Delete Collection",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.exportCollection",
+        "command": "puffin.exportCollection",
         "title": "Export Collection (Postman v2.1)",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.runCollection",
+        "command": "puffin.runCollection",
         "title": "Run Collection",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(run-all)"
       },
       {
-        "command": "thunderPro.editEnvironment",
+        "command": "puffin.editEnvironment",
         "title": "Edit Environment",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.setActiveEnvironment",
+        "command": "puffin.setActiveEnvironment",
         "title": "Set Active Environment",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.duplicateEnvironment",
+        "command": "puffin.duplicateEnvironment",
         "title": "Duplicate Environment",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.deleteEnvironment",
+        "command": "puffin.deleteEnvironment",
         "title": "Delete Environment",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.clearActiveEnvironment",
+        "command": "puffin.clearActiveEnvironment",
         "title": "Clear Active Environment",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.importCurl",
+        "command": "puffin.importCurl",
         "title": "Import cURL Command",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(clippy)"
       },
       {
-        "command": "thunderPro.importFromEditorSelection",
-        "title": "Thunder Pro: Import cURL from Selection",
-        "category": "Thunder Pro"
+        "command": "puffin.importFromEditorSelection",
+        "title": "Import cURL from Selection",
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.importPostman",
+        "command": "puffin.importPostman",
         "title": "Import Postman Collection / Environment",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.importThunderClient",
+        "command": "puffin.importThunderClient",
         "title": "Import from Thunder Client",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.generateCode",
+        "command": "puffin.generateCode",
         "title": "Generate Client Code for Request",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.copyRequestAsCurl",
+        "command": "puffin.copyRequestAsCurl",
         "title": "Copy as cURL",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.setAuthForRequest",
+        "command": "puffin.setAuthForRequest",
         "title": "Set Auth for Active Request",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.replayHistory",
+        "command": "puffin.replayHistory",
         "title": "Send Again",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(history)"
       },
       {
-        "command": "thunderPro.deleteHistoryEntry",
+        "command": "puffin.deleteHistoryEntry",
         "title": "Delete Entry",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.clearHistory",
+        "command": "puffin.clearHistory",
         "title": "Clear History",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.refresh",
+        "command": "puffin.refresh",
         "title": "Refresh",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(refresh)"
       },
       {
-        "command": "thunderPro.activateLicense",
+        "command": "puffin.activateLicense",
         "title": "Activate Pro License",
-        "category": "Thunder Pro",
+        "category": "Puffin",
         "icon": "$(key)"
       },
       {
-        "command": "thunderPro.deactivateLicense",
+        "command": "puffin.deactivateLicense",
         "title": "Deactivate Pro License",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.manageLicense",
+        "command": "puffin.manageLicense",
         "title": "Show License Status",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.migrateToMultiFile",
+        "command": "puffin.migrateToMultiFile",
         "title": "Migrate to Git-Native Multi-File Storage (Pro)",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.importOpenApi",
+        "command": "puffin.importOpenApi",
         "title": "Import OpenAPI Document (Pro)",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.exportOpenApi",
+        "command": "puffin.exportOpenApi",
         "title": "Export Collection as OpenAPI (Pro)",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.setAiKey",
+        "command": "puffin.setAiKey",
         "title": "Set AI Key (BYOK, Pro)",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.aiExplainResponse",
+        "command": "puffin.aiExplainResponse",
         "title": "AI: Explain Last Response (Pro)",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       },
       {
-        "command": "thunderPro.aiGenerateTests",
+        "command": "puffin.aiGenerateTests",
         "title": "AI: Generate Tests for Last Response (Pro)",
-        "category": "Thunder Pro"
+        "category": "Puffin"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "thunderPro.refresh",
-          "when": "view == thunderPro.sidebar",
+          "command": "puffin.refresh",
+          "when": "view == puffin.sidebar",
           "group": "navigation@1"
         },
         {
-          "command": "thunderPro.newCollection",
-          "when": "view == thunderPro.sidebar",
+          "command": "puffin.newCollection",
+          "when": "view == puffin.sidebar",
           "group": "1_create@1"
         },
         {
-          "command": "thunderPro.newEnvironment",
-          "when": "view == thunderPro.sidebar",
+          "command": "puffin.newEnvironment",
+          "when": "view == puffin.sidebar",
           "group": "1_create@2"
         },
         {
-          "command": "thunderPro.importCurl",
-          "when": "view == thunderPro.sidebar",
+          "command": "puffin.importCurl",
+          "when": "view == puffin.sidebar",
           "group": "2_import@1"
         },
         {
-          "command": "thunderPro.importPostman",
-          "when": "view == thunderPro.sidebar",
+          "command": "puffin.importPostman",
+          "when": "view == puffin.sidebar",
           "group": "2_import@2"
         },
         {
-          "command": "thunderPro.importThunderClient",
-          "when": "view == thunderPro.sidebar",
+          "command": "puffin.importThunderClient",
+          "when": "view == puffin.sidebar",
           "group": "2_import@3"
         },
         {
-          "command": "thunderPro.clearHistory",
-          "when": "view == thunderPro.sidebar",
+          "command": "puffin.clearHistory",
+          "when": "view == puffin.sidebar",
           "group": "3_history@1"
         },
         {
-          "command": "thunderPro.activateLicense",
-          "when": "view == thunderPro.sidebar && !thunderPro.isPro",
+          "command": "puffin.activateLicense",
+          "when": "view == puffin.sidebar && !puffin.isPro",
           "group": "navigation@99"
         }
       ],
       "editor/context": [
         {
-          "command": "thunderPro.importFromEditorSelection",
+          "command": "puffin.importFromEditorSelection",
           "when": "editorHasSelection",
-          "group": "9_thunderpro"
+          "group": "9_puffin"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "thunderPro.newRequest",
+        "command": "puffin.newRequest",
         "key": "ctrl+shift+r",
         "mac": "cmd+shift+r"
       },
       {
-        "command": "thunderPro.focus",
+        "command": "puffin.focus",
         "key": "ctrl+alt+t",
         "mac": "cmd+alt+t"
       }
     ],
     "configuration": {
-      "title": "Thunder Pro",
+      "title": "Puffin",
       "properties": {
-        "thunderPro.requestTimeoutMs": {
+        "puffin.requestTimeoutMs": {
           "type": "number",
           "default": 30000,
           "description": "Request timeout in milliseconds."
         },
-        "thunderPro.followRedirects": {
+        "puffin.followRedirects": {
           "type": "boolean",
           "default": true,
           "description": "Follow HTTP redirects automatically."
         },
-        "thunderPro.rememberCookies": {
+        "puffin.rememberCookies": {
           "type": "boolean",
           "default": true,
           "description": "Persist cookies between requests (per-host cookie jar)."
         },
-        "thunderPro.oauth2CallbackPort": {
+        "puffin.oauth2CallbackPort": {
           "type": "number",
           "default": 53990,
           "description": "Local port used for the OAuth2 authorization-code redirect."
         },
-        "thunderPro.dataFilePath": {
+        "puffin.dataFilePath": {
           "type": "string",
           "default": "",
-          "description": "Custom location of thunder-pro-data.json (defaults to workspace storage). Leave empty unless you want collections synced in a repo folder."
+          "description": "Custom location of puffin-data.json (defaults to workspace storage). Leave empty unless you want collections synced in a repo folder."
         },
-        "thunderPro.responseLayout": {
+        "puffin.responseLayout": {
           "type": "string",
           "enum": [
             "bottom",
@@ -367,17 +367,17 @@
           "default": "bottom",
           "description": "Where the response pane sits relative to the request editor: below it, or to the right."
         },
-        "thunderPro.licenseKey": {
+        "puffin.licenseKey": {
           "type": "string",
           "default": "",
-          "description": "Thunder Pro Pro license key (or use the Activate Pro License command, which stores it securely). Leave empty for Free/trial."
+          "description": "Puffin Pro license key (or use the Activate Pro License command, which stores it securely). Leave empty for Free/trial."
         },
-        "thunderPro.licenseWorkerUrl": {
+        "puffin.licenseWorkerUrl": {
           "type": "string",
           "default": "",
-          "description": "License validation worker URL (Cloudflare Worker proxying LemonSqueezy). Leave empty for local dev (TL-TEST-* keys only)."
+          "description": "License validation worker URL (Cloudflare Worker proxying LemonSqueezy). Leave empty for local dev (PF-TEST-* keys only)."
         },
-        "thunderPro.storageMode": {
+        "puffin.storageMode": {
           "type": "string",
           "enum": [
             "auto",
@@ -387,18 +387,18 @@
           "default": "auto",
           "description": "Storage layout: auto detects from dataFilePath (.json file = single, folder = Git-native multi-file Pro). Override to force a mode."
         },
-        "thunderPro.aiProvider": {
+        "puffin.aiProvider": {
           "type": "string",
           "enum": ["openai", "anthropic", "custom"],
           "default": "openai",
           "description": "AI provider for Pro BYOK features (explain response, generate tests)."
         },
-        "thunderPro.aiModel": {
+        "puffin.aiModel": {
           "type": "string",
           "default": "gpt-4o-mini",
           "description": "AI model name (e.g. gpt-4o-mini, claude-3-5-haiku-latest, or a custom OpenAI-compatible model)."
         },
-        "thunderPro.aiBaseUrl": {
+        "puffin.aiBaseUrl": {
           "type": "string",
           "default": "",
           "description": "Custom AI base URL for OpenAI-compatible gateways (leave empty for provider defaults)."
@@ -407,7 +407,7 @@
     },
     "colors": [
       {
-        "id": "thunderPro.get",
+        "id": "puffin.get",
         "description": "GET method badge color.",
         "defaults": {
           "dark": "#6bd98a",
@@ -415,7 +415,7 @@
         }
       },
       {
-        "id": "thunderPro.post",
+        "id": "puffin.post",
         "description": "POST method badge color.",
         "defaults": {
           "dark": "#f5c26b",
@@ -423,7 +423,7 @@
         }
       },
       {
-        "id": "thunderPro.put",
+        "id": "puffin.put",
         "description": "PUT/PATCH method badge color.",
         "defaults": {
           "dark": "#6bb3f5",
@@ -431,7 +431,7 @@
         }
       },
       {
-        "id": "thunderPro.delete",
+        "id": "puffin.delete",
         "description": "DELETE method badge color.",
         "defaults": {
           "dark": "#f56b6b",

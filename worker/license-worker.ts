@@ -1,11 +1,11 @@
-// Thunder Pro license worker (Cloudflare Workers, free tier).
+// Puffin license worker (Cloudflare Workers, free tier).
 // Proxies extension/CLI validation to LemonSqueezy so the API key never ships in the client.
 //
 // Deploy:
 //   cd worker && npx wrangler login && npx wrangler secret put LS_API_KEY
 //   ... set LS_STORE_ID / LS_PRODUCT_ID in wrangler.toml vars ...
 //   npx wrangler deploy
-// Then set thunderPro.licenseWorkerUrl to https://<worker>.<subdomain>.workers.dev
+// Then set puffin.licenseWorkerUrl to https://<worker>.<subdomain>.workers.dev
 
 export interface Env {
   LS_API_KEY: string;

@@ -3,7 +3,7 @@ import { RunnerRunReport } from './runner';
 
 export function showRunnerReport(report: RunnerRunReport, onRerun: () => void): void {
   const panel = vscode.window.createWebviewPanel(
-    'thunderPro.runnerReport',
+    'puffin.runnerReport',
     `Runner · ${report.collectionName}`,
     vscode.ViewColumn.One,
     { enableScripts: true }
@@ -35,7 +35,7 @@ export function showRunnerReport(report: RunnerRunReport, onRerun: () => void): 
   <div>${report.errors ? `<span class="err">${report.errors} request error(s)</span>` : 'no request errors'}</div>
   <div>total ${(report.totalMs / 1000).toFixed(2)}s</div>
   <div style="flex:1"></div>
-  <div><button onclick="document.getElementById('rerun-msg').textContent='Use the ⚡ Run Collection action on the collection to run again.'">Re-run</button></div>
+  <div><button onclick="document.getElementById('rerun-msg').textContent='Use the Run Collection action on the collection to run again.'">Re-run</button></div>
 </div>
 
 <table>

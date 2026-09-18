@@ -42,7 +42,7 @@ export class CollectionsProvider implements vscode.TreeDataProvider<FolderNodeEn
     item.contextValue = 'request';
     item.tooltip = `${req.method} ${req.url}`;
     item.description = `${req.method} · ${req.url}`;
-    item.command = { command: 'thunderPro.openRequest', title: 'Open Request', arguments: [req.id] };
+    item.command = { command: 'puffin.openRequest', title: 'Open Request', arguments: [req.id] };
     item.id = `req:${req.id}`;
     return item;
   }
@@ -96,7 +96,7 @@ export class EnvironmentsProvider implements vscode.TreeDataProvider<EnvEntry | 
     item.contextValue = 'environment';
     item.iconPath = new vscode.ThemeIcon(isActive ? 'circle-filled' : 'circle-outline');
     item.id = `env:${el.env.id}`;
-    item.command = { command: 'thunderPro.editEnvironment', title: 'Edit Environment', arguments: [el.env.id] };
+    item.command = { command: 'puffin.editEnvironment', title: 'Edit Environment', arguments: [el.env.id] };
     return item;
   }
 
@@ -127,7 +127,7 @@ export class HistoryProvider implements vscode.TreeDataProvider<HistoryTreeEntry
     item.tooltip = `${e.method} ${e.url}\n${e.status} ${e.statusText} — ${e.timeMs}ms\n${new Date(e.at).toLocaleString()}`;
     item.contextValue = 'historyEntry';
     item.iconPath = new vscode.ThemeIcon(e.ok ? 'check' : 'error');
-    item.command = { command: 'thunderPro.openHistoryEntry', title: 'Open', arguments: [e.id] };
+    item.command = { command: 'puffin.openHistoryEntry', title: 'Open', arguments: [e.id] };
     item.id = `hist:${e.id}`;
     return item;
   }

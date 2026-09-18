@@ -1,8 +1,8 @@
-# Thunder Pro
+# Puffin
 
-A fast, local-first REST client for VS Code — a Thunder Client alternative. Free for commercial use, unlimited requests, no account. Pro adds protocols, CLI/CI, Git-native sync, OpenAPI, and BYOK AI.
+A fast, local-first REST client for VS Code. Free for commercial use, unlimited requests, no account. Pro adds protocols, CLI/CI, Git-native sync, OpenAPI, and BYOK AI.
 
-![Thunder Pro](media/icon.png)
+![Puffin](media/icon.png)
 
 ## Install
 
@@ -10,21 +10,21 @@ A fast, local-first REST client for VS Code — a Thunder Client alternative. Fr
 cd ~/personal/thunder-pro
 yarn install
 yarn compile
-npx vsce package          # produces thunder-pro-1.0.0.vsix
-code --install-extension thunder-pro-1.0.0.vsix
+npx vsce package          # produces puffin-1.0.0.vsix
+code --install-extension puffin-1.0.0.vsix
 ```
 
-Reload VS Code and look for the ⚡ icon in the Activity Bar.
+Reload VS Code and look for the puffin icon in the Activity Bar.
 
 ## Free vs Pro
 
 **Free forever** (commercial use OK): everything below except the Pro list — unlimited collections, folders, requests, environments, secrets, all HTTP auth, scripts, runner, Postman/cURL import/export, history.
 
-**Solo Pro** ($59 lifetime launch, or $6/mo): 30-day trial included, then activate with a license key (`Thunder Pro: Activate Pro License`).
+**Solo Pro** ($59 lifetime launch, or $6/mo): 30-day trial included, then activate with a license key (`Puffin: Activate Pro License`).
 
 - **WebSocket / SSE / gRPC** request types in the same editor (Protocol tab)
-- **Git-native storage**: per-collection JSON files with clean diffs (`Thunder Pro: Migrate to Git-Native Multi-File Storage`)
-- **CLI + CI**: `thunder-pro run` with JUnit/JSON reports and exit codes
+- **Git-native storage**: per-collection JSON files with clean diffs (`Puffin: Migrate to Git-Native Multi-File Storage`)
+- **CLI + CI**: `puffin run` with JUnit/JSON reports and exit codes
 - **Data-driven runs**: CSV/JSON rows in the runner and CLI
 - **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0
 - **BYOK AI**: explain responses, generate `pm.test` assertions with your own key (OpenAI-compatible or Anthropic)
@@ -37,8 +37,8 @@ Your data never leaves the machine except license validation and your own AI pro
 - Unlimited **collections**, nested **folders**, and requests
 - Drag collections in the sidebar to reorder them
 - Inline send (▶) on any request, open-in-editor, rename, duplicate, move between collections/folders
-- Free: single human-readable `thunder-pro-data.json` (workspace storage by default; point `thunderPro.dataFilePath` at a `.json` file to version it)
-- Pro: point `thunderPro.dataFilePath` at a **folder** for Git-native layout (`manifest.json`, `environments.json`, `collections/{id}.json`; `history.json` is git-ignored)
+- Free: single human-readable `puffin-data.json` (workspace storage by default; point `puffin.dataFilePath` at a `.json` file to version it)
+- Pro: point `puffin.dataFilePath` at a **folder** for Git-native layout (`manifest.json`, `environments.json`, `collections/{id}.json`; `history.json` is git-ignored)
 
 ### Request builder
 - Protocols: HTTP (Free) · **WebSocket / SSE / gRPC (Pro)** — switcher next to the method dropdown
@@ -46,7 +46,7 @@ Your data never leaves the machine except license validation and your own AI pro
 - **Query params** and **headers** as toggleable key-value rows (auto-extracted from the URL)
 - **Body**: JSON · XML · Text · Form URL-encoded · GraphQL · Binary file
 - Auto `Content-Type` per body mode; pretty-printed JSON responses; raw/headers/timeline views
-- Response pane **below or to the right** of the request editor (`thunderPro.responseLayout`, or Bottom / Right in the request chrome)
+- Response pane **below or to the right** of the request editor (`puffin.responseLayout`, or Bottom / Right in the request chrome)
 
 ### Environments
 - Multiple environments with toggleable variables, `{{variable}}` substitution everywhere (URL, headers, body, params)
@@ -79,24 +79,24 @@ Your data never leaves the machine except license validation and your own AI pro
 ```bash
 # Local
 yarn cli run --collection "My API" --env staging --junit report.xml \
-  --license-key "$THUNDER_PRO_LICENSE"
+  --license-key "$PUFFIN_LICENSE"
 
 # Data-driven + multi-file storage
-thunder-pro run --collection "My API" --data rows.csv --data-dir ./tl-data \
+puffin run --collection "My API" --data rows.csv --data-dir ./tl-data \
   --junit junit.xml --json report.json
 ```
 
 GitHub Action example:
 
 ```yaml
-- run: yarn add -D thunder-pro # or: npm i -g your published CLI package
-- run: thunder-pro run --collection "My API" --env staging --junit junit.xml
+- run: yarn add -D puffin # or: npm i -g your published CLI package
+- run: puffin run --collection "My API" --env staging --junit junit.xml
   env:
-    THUNDER_PRO_LICENSE: ${{ secrets.THUNDER_PRO_LICENSE }}
-    THUNDER_PRO_WORKER_URL: ${{ secrets.THUNDER_PRO_WORKER_URL }}
+    PUFFIN_LICENSE: ${{ secrets.PUFFIN_LICENSE }}
+    PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
 ```
 
-Exit code is 1 when any assertion fails or any request errors. Secrets for CLI come from `THUNDER_PRO_SECRETS_FILE` (JSON map of SecretStorage ref id → value).
+Exit code is 1 when any assertion fails or any request errors. Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value).
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor)
@@ -109,10 +109,10 @@ Exit code is 1 when any assertion fails or any request errors. Secrets for CLI c
 - Every send recorded (last 500): method, URL, status, time — click to reopen, ▶ to send again
 
 ### Extras
-- Cookie jar persisted per host (toggle with `thunderPro.rememberCookies`)
+- Cookie jar persisted per host (toggle with `puffin.rememberCookies`)
 - HTTP/SOCKS proxy support via `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`
 - Configurable timeout, redirects on/off
-- Request window layout: response below or to the right (`thunderPro.responseLayout`)
+- Request window layout: response below or to the right (`puffin.responseLayout`)
 - Keybindings: `⌘⌥R` send request, `⌘⌥T` focus sidebar
 
 ## Selling Pro (license server setup)
@@ -125,7 +125,7 @@ npx wrangler secret put LS_API_KEY
 npx wrangler deploy
 ```
 
-Then set `thunderPro.licenseWorkerUrl` to the worker URL. Local dev without LemonSqueezy: leave it empty and activate with a `TL-TEST-*` key (offline, 7-day grace on cached Pro).
+Then set `puffin.licenseWorkerUrl` to the worker URL. Local dev without LemonSqueezy: leave it empty and activate with a `PF-TEST-*` key (offline, 7-day grace on cached Pro).
 
 ## Development
 

@@ -1,4 +1,4 @@
-// Thunder Pro — SSE sender (Pro, vscode-free). Uses native http/https streaming.
+// Puffin — SSE sender (Pro, vscode-free). Uses native http/https streaming.
 import * as http from 'http';
 import * as https from 'https';
 import { TLRequest } from '../models';

@@ -1,4 +1,4 @@
-// Thunder Pro — OpenAPI 3 import/export (vscode-free). Pro.
+// Puffin — OpenAPI 3 import/export (vscode-free). Pro.
 import { TLCollection, TLEnvironment, TLFolder, TLRequest, KV, HttpMethod, genId, now } from './models';
 
 export interface OpenApiSummary {
@@ -19,7 +19,7 @@ function parseDoc(text: string): any {
   return YAML.parse(trimmed);
 }
 
-/** Convert OpenAPI path templating {id} to Thunder Pro {{id}}. */
+/** Convert OpenAPI path templating {id} to Puffin {{id}}. */
 function tlPath(p: string): string {
   return p.replace(/\{([^}]+)\}/g, '{{$1}}');
 }
@@ -235,7 +235,7 @@ export function exportToOpenApi(col: TLCollection): string {
 
   const doc = {
     openapi: '3.0.3',
-    info: { title: col.name, version: '1.0.0', description: col.description || `Exported from Thunder Pro` },
+    info: { title: col.name, version: '1.0.0', description: col.description || `Exported from Puffin` },
     servers: [...servers].map(url => ({ url })),
     paths
   };

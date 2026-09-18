@@ -20,7 +20,7 @@ export class EnvironmentPanelManager {
     if (set) { set.panel.reveal(); await post(set.panel, env); return; }
 
     const panel = vscode.window.createWebviewPanel(
-      'thunderPro.environment', `Env: ${env.name}`, vscode.ViewColumn.One,
+      'puffin.environment', `Env: ${env.name}`, vscode.ViewColumn.One,
       { enableScripts: true, retainContextWhenHidden: true }
     );
     set = { panel, env };

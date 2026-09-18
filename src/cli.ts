@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// Thunder Pro CLI (Pro) — run collections in CI.
+// Puffin CLI (Pro) — run collections in CI.
 // vscode-free: reuses Store, VarEngine, CollectionRunner, sender, sandbox.
 //
 // Usage:
-//   thunder-pro run --collection <name|id> [--env <name|id>]
+//   puffin run --collection <name|id> [--env <name|id>]
 //     [--data rows.csv|rows.json] [--iterations N] [--delay ms]
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
-//     [--data-file ./thunder-pro-data.json|--data-dir ./tl-data]
+//     [--data-file ./puffin-data.json|--data-dir ./tl-data]
 //     [--junit report.xml] [--json report.json]
-//     [--license-key TL-...]  (or THUNDER_PRO_LICENSE env)
+//     [--license-key TL-...]  (or PUFFIN_LICENSE env)
 // Env:
-//   THUNDER_PRO_DATA / THUNDER_PRO_DATA_DIR, THUNDER_PRO_LICENSE,
-//   THUNDER_PRO_WORKER_URL, THUNDER_PRO_TIMEOUT
+//   PUFFIN_DATA / PUFFIN_DATA_DIR, PUFFIN_LICENSE,
+//   PUFFIN_WORKER_URL, PUFFIN_TIMEOUT
 
 import * as fs from 'fs';
 import * as os from 'os';
@@ -61,10 +61,10 @@ function hasFlag(args: string[], names: string[]): boolean {
 
 function printHelp(): void {
   // eslint-disable-next-line no-console
-  console.log(`thunder-pro (Pro) — collection runner for CI
+  console.log(`puffin (Pro) — collection runner for CI
 
 Usage:
-  thunder-pro run --collection <name|id> [options]
+  puffin run --collection <name|id> [options]
 
 Options:
   --collection <name|id>   Collection to run (required)
@@ -75,12 +75,12 @@ Options:
   --timeout <ms>           Request timeout (default 30000)
   --no-follow-redirects    Disable redirect following
   --no-cookies             Disable cookie jar
-  --data-file <path>       Single-file data path (or THUNDER_PRO_DATA)
-  --data-dir <path>        Multi-file directory (or THUNDER_PRO_DATA_DIR)
+  --data-file <path>       Single-file data path (or PUFFIN_DATA)
+  --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
   --json <path>            Write JSON report
-  --license-key <key>      Pro license key (or THUNDER_PRO_LICENSE)
-  --worker-url <url>       License worker URL (or THUNDER_PRO_WORKER_URL)
+  --license-key <key>      Pro license key (or PUFFIN_LICENSE)
+  --worker-url <url>       License worker URL (or PUFFIN_WORKER_URL)
   -h, --help               Show this help
 
 Exit code is 1 when any assertion fails or any request errors.`);
@@ -88,12 +88,12 @@ Exit code is 1 when any assertion fails or any request errors.`);
 
 async function checkLicense(licenseKey: string, workerUrl: string): Promise<void> {
   if (!licenseKey) {
-    throw new Error('Thunder Pro CLI is a Pro feature. Provide --license-key or THUNDER_PRO_LICENSE.');
+    throw new Error('Puffin CLI is a Pro feature. Provide --license-key or PUFFIN_LICENSE.');
   }
   if (!workerUrl) {
     const dev = validateOfflineDevKey(licenseKey);
     if (dev?.valid) return;
-    throw new Error('No license worker configured (--worker-url / THUNDER_PRO_WORKER_URL). Use a TL-TEST-* key for local dev.');
+    throw new Error('No license worker configured (--worker-url / PUFFIN_WORKER_URL). Use a PF-TEST-* key for local dev.');
   }
   const instanceId = `cli-${os.hostname()}-${process.pid}`;
   const res = await validateViaWorker(workerUrl, 'validate', licenseKey, instanceId);
@@ -125,18 +125,18 @@ async function main(): Promise<number> {
   const dataFile = argValue(argv, ['--data']);
   const iterations = Math.max(1, Number(argValue(argv, ['--iterations']) || '1') || 1);
   const delayMs = Math.max(0, Number(argValue(argv, ['--delay']) || '0') || 0);
-  const timeoutMs = Math.max(1000, Number(argValue(argv, ['--timeout']) || process.env.THUNDER_PRO_TIMEOUT || '30000') || 30000);
+  const timeoutMs = Math.max(1000, Number(argValue(argv, ['--timeout']) || process.env.PUFFIN_TIMEOUT || '30000') || 30000);
   const followRedirects = !hasFlag(argv, ['--no-follow-redirects']);
   const rememberCookies = !hasFlag(argv, ['--no-cookies']);
   const junitPath = argValue(argv, ['--junit']);
   const jsonPath = argValue(argv, ['--json']);
-  const licenseKey = argValue(argv, ['--license-key']) || process.env.THUNDER_PRO_LICENSE || '';
-  const workerUrl = argValue(argv, ['--worker-url']) || process.env.THUNDER_PRO_WORKER_URL || '';
+  const licenseKey = argValue(argv, ['--license-key']) || process.env.PUFFIN_LICENSE || '';
+  const workerUrl = argValue(argv, ['--worker-url']) || process.env.PUFFIN_WORKER_URL || '';
 
   await checkLicense(licenseKey, workerUrl);
 
-  const dataDir = argValue(argv, ['--data-dir']) || process.env.THUNDER_PRO_DATA_DIR || '';
-  const dataFilePath = argValue(argv, ['--data-file']) || process.env.THUNDER_PRO_DATA || './thunder-pro-data.json';
+  const dataDir = argValue(argv, ['--data-dir']) || process.env.PUFFIN_DATA_DIR || '';
+  const dataFilePath = argValue(argv, ['--data-file']) || process.env.PUFFIN_DATA || './puffin-data.json';
   const adapter: PersistenceAdapter = dataDir
     ? new DirectoryAdapter(() => path.resolve(dataDir))
     : new SingleFileAdapter(() => path.resolve(dataFilePath));
@@ -162,8 +162,8 @@ async function main(): Promise<number> {
     envId = env.id;
   }
 
-  // CLI secrets: read from THUNDER_PRO_SECRETS_FILE (JSON map refId->value) if present.
-  const secretsFile = process.env.THUNDER_PRO_SECRETS_FILE || '';
+  // CLI secrets: read from PUFFIN_SECRETS_FILE (JSON map refId->value) if present.
+  const secretsFile = process.env.PUFFIN_SECRETS_FILE || '';
   let secretsMap: Record<string, string> = {};
   if (secretsFile) {
     try {
@@ -172,7 +172,7 @@ async function main(): Promise<number> {
   }
   const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id];
 
-  const kvFile = path.join(os.tmpdir(), 'thunder-pro-cli-kv.json');
+  const kvFile = path.join(os.tmpdir(), 'puffin-cli-kv.json');
   const cookieJar = new CookieJar(new FileKeyValueStore(kvFile));
   if (rememberCookies) await cookieJar.load();
 
