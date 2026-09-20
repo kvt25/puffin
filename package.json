@@ -445,6 +445,7 @@
     "watch": "tsc -w -p ./",
     "test": "yarn compile && node out/test/runTest.js",
     "package": "vsce package",
+    "reinstall": "bash scripts/reinstall-vscode.sh",
     "cli": "yarn compile && node out/cli.js"
   },
   "devDependencies": {

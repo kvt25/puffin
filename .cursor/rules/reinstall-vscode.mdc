@@ -1,0 +1,20 @@
+---
+description: Reinstall the Puffin VSIX into VS Code after code changes — Reload Window is not enough
+alwaysApply: true
+---
+
+# Reinstall into VS Code after changes
+
+This extension is loaded from an **installed VSIX**, not the Extension Development Host. Editing `src/` or compiling to `out/` does nothing until the VSIX is rebuilt and reinstalled. **Reload Window is not enough.**
+
+After any change that should show up in VS Code (TypeScript, `package.json` contributes, webviews, media):
+
+1. Finish the code change.
+2. Run `yarn reinstall` (compiles, packages `puffin-dev.vsix`, `code --install-extension --force`).
+3. Do this at the end of the task without being asked. Do not tell the user to reload instead.
+
+If `yarn reinstall` cannot find `code`, use:
+
+`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code --install-extension puffin-dev.vsix --force`
+
+`--force` is required because the version stays `1.0.0`. Do not commit `*.vsix`.

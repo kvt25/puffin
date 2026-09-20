@@ -255,6 +255,7 @@ ${UI_CSS}
     font-size: 12px; letter-spacing: .02em;
     border-right: 1px solid var(--tl-border);
   }
+  .composer #method { min-width: 6.2rem; }
   .composer #url { flex:1 1 auto; min-width:0; width:auto; padding-left: 12px; }
   .composer #saveBtn { padding: 6px 10px; opacity: .5; font-size: 12px; }
   .composer #saveBtn:not(:disabled) { opacity: .85; }
@@ -318,8 +319,9 @@ ${UI_CSS}
     display:flex; gap:2px; margin-top:12px; flex-shrink:0; flex-wrap:nowrap;
     padding: 3px; background: var(--tl-fill); border-radius: var(--tl-pill);
     width: fit-content; max-width: 100%; overflow-x: auto;
+    position: relative; z-index: 2;
   }
-  .tab { padding:6px 12px; opacity:.5; font-size:12.5px; border-radius: var(--tl-pill); letter-spacing: -0.01em; }
+  .tab { padding:6px 12px; opacity:.5; font-size:12.5px; border-radius: var(--tl-pill); letter-spacing: -0.01em; cursor:pointer; }
   .tab:hover { opacity:.85; background: transparent; }
   .tab.active {
     opacity:1; font-weight:600;
@@ -410,6 +412,11 @@ ${UI_CSS}
   .auth-fields > div, .auth-fields [data-auth] { margin:8px 0; }
   .auth-fields label { display:block; width:auto; opacity:.5; font-size:11.5px; margin-bottom:4px; letter-spacing:-0.01em; }
   .auth-fields input[type=text], .auth-fields input[type=password], .auth-fields textarea, .auth-fields select { width:100%; }
+  .pw-field { display:flex; align-items:center; gap:6px; }
+  .pw-field input[type=text], .pw-field input[type=password] { width:auto; flex:1 1 auto; min-width:0; }
+  .pw-toggle { flex:0 0 auto; padding:5px 10px; font-size:11.5px; opacity:.6; }
+  .pw-toggle:hover { opacity:1; background: var(--tl-fill); }
+  .pw-toggle[aria-pressed="true"] { opacity:1; }
   .auth-fields br { display:none; }
   .auth-fields .auth-bearer { display:flex; flex-direction:column; gap:6px; align-items:stretch; }
   .auth-fields .auth-bearer textarea {
@@ -434,7 +441,16 @@ ${UI_CSS}
     <option value="sse">SSE</option>
     <option value="grpc">gRPC</option>
   </select>
-  <select id="method" class="method"></select>
+  <select id="method" class="method" title="HTTP method" aria-label="HTTP method">
+    <option value="GET">GET</option>
+    <option value="POST">POST</option>
+    <option value="PUT">PUT</option>
+    <option value="PATCH">PATCH</option>
+    <option value="DELETE">DELETE</option>
+    <option value="HEAD">HEAD</option>
+    <option value="OPTIONS">OPTIONS</option>
+    <option value="TRACE">TRACE</option>
+  </select>
   <input type="text" id="url" placeholder="https://api.example.com/path?key={{apiKey}}" spellcheck="false">
   <button id="saveBtn" class="ghost" disabled>Save</button>
   <button id="send">Send</button>
@@ -454,12 +470,12 @@ ${UI_CSS}
 <div class="req-pane" id="req-pane">
 
 <div class="tabs">
-  <button class="tab active" data-pane="query">Query <span class="tab-count" id="count-query"></span></button>
-  <button class="tab" data-pane="headers">Headers <span class="tab-count" id="count-headers"></span></button>
-  <button class="tab" data-pane="body">Body</button>
-  <button class="tab" data-pane="protocol">Protocol</button>
-  <button class="tab" data-pane="auth">Auth</button>
-  <button class="tab" data-pane="scripts">Scripts</button>
+  <button type="button" class="tab active" data-pane="query">Query <span class="tab-count" id="count-query"></span></button>
+  <button type="button" class="tab" data-pane="headers">Headers <span class="tab-count" id="count-headers"></span></button>
+  <button type="button" class="tab" data-pane="body">Body</button>
+  <button type="button" class="tab" data-pane="protocol">Protocol</button>
+  <button type="button" class="tab" data-pane="auth">Auth</button>
+  <button type="button" class="tab" data-pane="scripts">Scripts</button>
 </div>
 
 <div class="pane active" id="pane-query">
@@ -572,7 +588,11 @@ ${UI_CSS}
   <div class="auth-fields">
     <div data-auth="basic" class="hidden">
       <label>Username</label><input type="text" id="auth-basic-user" autocomplete="off"><br>
-      <label>Password</label><input type="password" id="auth-basic-pass" autocomplete="off">
+      <label>Password</label>
+      <div class="pw-field">
+        <input type="password" id="auth-basic-pass" autocomplete="off">
+        <button type="button" class="pw-toggle ghost" data-for="auth-basic-pass" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
     </div>
     <div data-auth="bearer" class="hidden auth-bearer">
       <label for="auth-bearer-token">Token</label>
@@ -588,27 +608,47 @@ ${UI_CSS}
       <label>Auth URL</label><input type="text" id="oa-auth-url"><br>
       <label>Token URL</label><input type="text" id="oa-token-url"><br>
       <label>Client ID</label><input type="text" id="oa-client-id"><br>
-      <label>Client Secret</label><input type="password" id="oa-client-secret"><br>
+      <label>Client Secret</label>
+      <div class="pw-field">
+        <input type="password" id="oa-client-secret" autocomplete="off">
+        <button type="button" class="pw-toggle ghost" data-for="oa-client-secret" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
       <label>Scope</label><input type="text" id="oa-scope"><br>
       <label>Username (pw)</label><input type="text" id="oa-username"><br>
-      <label>Password (pw)</label><input type="password" id="oa-password"><br>
+      <label>Password (pw)</label>
+      <div class="pw-field">
+        <input type="password" id="oa-password" autocomplete="off">
+        <button type="button" class="pw-toggle ghost" data-for="oa-password" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
       <button id="get-token" class="secondary" style="margin-top:6px">Get New Access Token</button>
       <div class="muted" id="token-status"></div>
     </div>
     <div data-auth="hawk" class="hidden">
       <label>Auth ID</label><input type="text" id="hawk-id"><br>
-      <label>Auth Key</label><input type="password" id="hawk-key"><br>
+      <label>Auth Key</label>
+      <div class="pw-field">
+        <input type="password" id="hawk-key" autocomplete="off">
+        <button type="button" class="pw-toggle ghost" data-for="hawk-key" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
       <label>Algorithm</label>
       <select id="hawk-alg"><option value="sha256">sha256</option><option value="sha1">sha1</option></select><br>
       <label>User (ext)</label><input type="text" id="hawk-user">
     </div>
     <div data-auth="digest" class="hidden">
       <label>Username</label><input type="text" id="digest-user"><br>
-      <label>Password</label><input type="password" id="digest-pass">
+      <label>Password</label>
+      <div class="pw-field">
+        <input type="password" id="digest-pass" autocomplete="off">
+        <button type="button" class="pw-toggle ghost" data-for="digest-pass" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
     </div>
     <div data-auth="ntlm" class="hidden">
       <label>Username</label><input type="text" id="ntlm-user"><br>
-      <label>Password</label><input type="password" id="ntlm-pass"><br>
+      <label>Password</label>
+      <div class="pw-field">
+        <input type="password" id="ntlm-pass" autocomplete="off">
+        <button type="button" class="pw-toggle ghost" data-for="ntlm-pass" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
       <label>Domain</label><input type="text" id="ntlm-domain"><br>
       <label>Workstation</label><input type="text" id="ntlm-ws">
     </div>
@@ -636,10 +676,10 @@ ${UI_CSS}
   <div id="resp-area" class="hidden">
     <div id="resp-meta"></div>
     <div class="subtabs">
-      <button class="subtab active" data-rv="pretty">Pretty</button>
-      <button class="subtab" data-rv="raw">Raw</button>
-      <button class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
-      <button class="subtab" data-rv="timeline">Timeline</button>
+      <button type="button" class="subtab active" data-rv="pretty">Pretty</button>
+      <button type="button" class="subtab" data-rv="raw">Raw</button>
+      <button type="button" class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
+      <button type="button" class="subtab" data-rv="timeline">Timeline</button>
     </div>
     <pre class="body-view" id="rv-body"></pre>
     <pre class="body-view hidden" id="rv-raw"></pre>
@@ -731,8 +771,7 @@ ${UI_CSS}
       headers: readKv('h-table'),
       body: {
         mode,
-        text: mode === 'json' ? $('body-json').value : mode === 'text' ? $('body-text').value :
-              mode === 'xml' ? $('body-xml').value : mode === 'graphql' ? $('body-graphql').value : undefined,
+        text: ['json','text','xml','graphql'].includes(mode) ? readBodyText(mode) : undefined,
         form: mode === 'form' ? readKv('form-table') : undefined,
         binaryPath: mode === 'binary' ? $('binary-path').value : undefined
       },
@@ -782,7 +821,7 @@ ${UI_CSS}
   function collectWs() {
     return {
       subprotocols: csvVal('ws-subprotocols'),
-      messages: $('ws-messages').value.split('\n').map(s => s).filter(s => s.trim() !== ''),
+      messages: $('ws-messages').value.split('\\n').map(s => s).filter(s => s.trim() !== ''),
       closeAfterMs: numVal('ws-close-ms'),
       maxMessages: numVal('ws-max')
     };
@@ -831,7 +870,7 @@ ${UI_CSS}
     $('protocol').value = req.protocol || 'http';
     const ws = req.ws || {};
     $('ws-subprotocols').value = (ws.subprotocols || []).join(', ');
-    $('ws-messages').value = (ws.messages || []).join('\n');
+    $('ws-messages').value = (ws.messages || []).join('\\n');
     $('ws-close-ms').value = ws.closeAfterMs != null ? String(ws.closeAfterMs) : '';
     $('ws-max').value = ws.maxMessages != null ? String(ws.maxMessages) : '';
     const sse = req.sse || {};
@@ -850,17 +889,16 @@ ${UI_CSS}
   }
 
   // ---------- wiring ----------
-  const METHODS = ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','TRACE'];
-  for (const m of METHODS) {
-    const o = document.createElement('option'); o.value = m; o.textContent = m; $('method').appendChild(o);
-  }
-
-  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', (e) => {
+    e.preventDefault();
+    const pane = t.dataset.pane;
+    const target = pane && $('pane-' + pane);
+    if (!target) return;
     document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
     document.querySelectorAll('.pane').forEach(x => x.classList.remove('active'));
     t.classList.add('active');
-    $('pane-' + t.dataset.pane).classList.add('active');
-    if (t.dataset.pane === 'body') refreshCodeEditors();
+    target.classList.add('active');
+    if (pane === 'body') refreshCodeEditors();
   }));
   document.querySelectorAll('.add-kv').forEach(b => b.addEventListener('click', () => {
     const t = b.dataset.target;
@@ -876,6 +914,22 @@ ${UI_CSS}
   ['body-mode','auth-type'].forEach(id => $(id).addEventListener('change', markDirty));
   $('body-mode').addEventListener('change', syncBodyEditors);
   $('auth-type').addEventListener('change', syncAuthEditors);
+  document.querySelectorAll('.pw-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const input = $(btn.dataset.for);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
+      btn.title = show ? 'Hide password' : 'Show password';
+      btn.setAttribute('aria-label', btn.title);
+      btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      if (show) {
+        input.focus();
+        input.select();
+      }
+    });
+  });
   ['script-pre','script-test'].forEach(id => $(id).addEventListener('input', markDirty));
   for (const id of ['body-json','body-text','body-xml','body-graphql']) $(id).addEventListener('input', markDirty);
   for (const id of ['ws-subprotocols','ws-messages','ws-close-ms','ws-max','sse-types','sse-ms','sse-max','sse-last-id','grpc-proto','grpc-service','grpc-method','grpc-message']) {
@@ -904,6 +958,17 @@ ${UI_CSS}
     vscode.postMessage({ type: 'get-oauth2-token', oauth2: collect().auth.oauth2 });
   });
 
+  const BODY_TEXT_IDS = { json: 'body-json', text: 'body-text', xml: 'body-xml', graphql: 'body-graphql' };
+  let lastBodyMode = 'none';
+  function readBodyText(mode) {
+    const id = BODY_TEXT_IDS[mode || $('body-mode').value];
+    if (id) return $(id).value;
+    const fallback = BODY_TEXT_IDS[lastBodyMode];
+    return fallback ? $(fallback).value : '';
+  }
+  function writeBodyText(text) {
+    for (const id of Object.values(BODY_TEXT_IDS)) $(id).value = text;
+  }
   function markDirty() {
     if (!$('saveBtn')) return;
     $('saveBtn').disabled = false;
@@ -912,6 +977,14 @@ ${UI_CSS}
   }
   function syncBodyEditors() {
     const m = $('body-mode').value;
+    const fromId = BODY_TEXT_IDS[lastBodyMode];
+    const toId = BODY_TEXT_IDS[m];
+    if (fromId) writeBodyText($(fromId).value);
+    else if (toId && !$(toId).value) {
+      const existing = $('body-json').value || $('body-text').value || $('body-xml').value || $('body-graphql').value;
+      if (existing) writeBodyText(existing);
+    }
+    lastBodyMode = m;
     for (const el of document.querySelectorAll('.body-editor')) el.classList.add('hidden');
     const map = { none:'body-none', json:'body-json-wrap', text:'body-text', xml:'body-xml-wrap', form:'body-form-wrap', binary:'body-binary-wrap', graphql:'body-graphql-wrap' };
     $(map[m]).classList.remove('hidden');
@@ -928,16 +1001,18 @@ ${UI_CSS}
   function loadRequest(req) {
     currentRequest = req;
     $('method').value = req.method || 'GET';
-    $('url').value = req.url || '';
+    const loadedUrl = String(req.url || '').trim();
+    const named = String(req.name || '').trim();
+    const schemeAt = named.indexOf('://');
+    $('url').value = loadedUrl || (schemeAt > 0 && schemeAt < 12 ? named : '');
     loadProtocol(req);
-    kvTable('qp-table', req.queryParams || parseQueryFromUrl(req.url || ''));
+    kvTable('qp-table', req.queryParams || parseQueryFromUrl($('url').value));
     kvTable('h-table', req.headers || []);
     const b = req.body || { mode: 'none' };
     $('body-mode').value = b.mode || 'none';
-    $('body-json').value = b.mode === 'json' ? (b.text || '') : (b.mode === 'graphql' && !req._gqLoaded ? '' : '');
-    $('body-text').value = b.mode === 'text' ? (b.text || '') : '';
-    $('body-xml').value = b.mode === 'xml' ? (b.text || '') : '';
-    $('body-graphql').value = b.mode === 'graphql' ? (b.text || '') : '';
+    lastBodyMode = b.mode || 'none';
+    const rawText = ['json','text','xml','graphql'].includes(b.mode) ? (b.text || '') : '';
+    writeBodyText(rawText);
     if (b.mode === 'binary') $('binary-path').value = b.binaryPath || '';
     kvTable('form-table', b.mode === 'form' ? (b.form || []) : []);
     syncBodyEditors();
@@ -957,6 +1032,14 @@ ${UI_CSS}
     return out;
   }
   function loadAuth(auth) {
+    document.querySelectorAll('.pw-toggle').forEach(btn => {
+      const input = $(btn.dataset.for);
+      if (input) input.type = 'password';
+      btn.textContent = 'Show';
+      btn.title = 'Show password';
+      btn.setAttribute('aria-label', 'Show password');
+      btn.setAttribute('aria-pressed', 'false');
+    });
     const a = auth || { type: 'none' };
     $('auth-type').value = a.type || 'none';
     if (a.basic) { $('auth-basic-user').value = a.basic.username || ''; $('auth-basic-pass').value = a.basic.password || ''; }
@@ -1270,7 +1353,7 @@ ${UI_CSS}
       if (m.license) { currentLicense = m.license; syncProtocolEditors(); syncAiButtons(); }
     } else if (m.type === 'ai-tests') {
       const cur = $('script-test').value;
-      $('script-test').value = (cur && cur.trim() ? cur.replace(/\s+$/, '') + '\n\n' : '') + (m.code || '');
+      $('script-test').value = (cur && cur.trim() ? cur.replace(/\\s+$/, '') + '\\n\\n' : '') + (m.code || '');
       markDirty();
       // Jump to the Scripts tab so the user sees the inserted tests
       document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
