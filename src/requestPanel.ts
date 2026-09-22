@@ -124,6 +124,10 @@ export class RequestPanelManager {
           void vscode.commands.executeCommand('puffin.aiGenerateTests');
           break;
         }
+        case 'copy-text': {
+          await vscode.env.clipboard.writeText(String(m.text ?? ''));
+          break;
+        }
       }
     }, null, this.ctx.subscriptions);
   }
@@ -212,7 +216,9 @@ export class RequestPanelManager {
 ${UI_CSS}
   html, body { height:100%; }
   body { overflow: hidden; }
-  .shell { display:flex; flex-direction:column; height:100%; padding:14px 16px 10px; }
+  .shell { display:flex; flex-direction:column; height:100%; padding:14px 16px 10px; user-select:none; -webkit-user-select:none; }
+  .shell pre.body-view:not(.hidden) { user-select:text; -webkit-user-select:text; }
+  .shell input:focus, .shell textarea:focus { user-select:text; -webkit-user-select:text; }
   .chrome { flex-shrink:0; }
   .workspace { flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; margin-top:10px; }
   .workspace[data-layout="bottom"] { flex-direction:column; }
@@ -408,6 +414,11 @@ ${UI_CSS}
     box-shadow: 0 1px 2px rgba(0,0,0,.12);
   }
   .subtab.active:hover { opacity:1; background: var(--vscode-input-background, var(--tl-bg)); }
+  .resp-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0; margin:4px 0 8px; }
+  .resp-tools .subtabs { margin:0; }
+  #resp-copy { font-size:12px; padding:4px 10px; opacity:.72; flex-shrink:0; }
+  #resp-copy:hover:not(:disabled) { opacity:1; }
+  #resp-copy.copied { opacity:1; color: var(--vscode-testing-iconPassed, #3fb950); }
   .auth-fields { max-width: 36rem; }
   .auth-fields > div, .auth-fields [data-auth] { margin:8px 0; }
   .auth-fields label { display:block; width:auto; opacity:.5; font-size:11.5px; margin-bottom:4px; letter-spacing:-0.01em; }
@@ -675,11 +686,14 @@ ${UI_CSS}
   <div id="resp-loading" class="hidden muted empty-hint"><span class="spin">◌</span> Sending</div>
   <div id="resp-area" class="hidden">
     <div id="resp-meta"></div>
-    <div class="subtabs">
-      <button type="button" class="subtab active" data-rv="pretty">Pretty</button>
-      <button type="button" class="subtab" data-rv="raw">Raw</button>
-      <button type="button" class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
-      <button type="button" class="subtab" data-rv="timeline">Timeline</button>
+    <div class="resp-tools">
+      <div class="subtabs">
+        <button type="button" class="subtab active" data-rv="pretty">Pretty</button>
+        <button type="button" class="subtab" data-rv="raw">Raw</button>
+        <button type="button" class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
+        <button type="button" class="subtab" data-rv="timeline">Timeline</button>
+      </div>
+      <button type="button" class="ghost" id="resp-copy" title="Copy this response view">Copy</button>
     </div>
     <pre class="body-view" id="rv-body"></pre>
     <pre class="body-view hidden" id="rv-raw"></pre>
@@ -1066,7 +1080,185 @@ ${UI_CSS}
     $('resp-empty').classList.add('hidden');
     $('resp-area').classList.add('hidden');
     $('resp-loading').classList.remove('hidden');
+    resetCopyButton();
   }
+  const responseViewIds = ['rv-body', 'rv-raw', 'rv-headers', 'rv-timeline'];
+  function visibleResponseEl() {
+    for (const id of responseViewIds) {
+      const el = $(id);
+      if (el && !el.classList.contains('hidden')) return el;
+    }
+    return null;
+  }
+  let copyResetTimer = 0;
+  function resetCopyButton() {
+    const btn = $('resp-copy');
+    if (!btn) return;
+    clearTimeout(copyResetTimer);
+    btn.textContent = 'Copy';
+    btn.classList.remove('copied');
+  }
+  function flashCopyButton() {
+    const btn = $('resp-copy');
+    if (!btn) return;
+    btn.textContent = 'Copied';
+    btn.classList.add('copied');
+    clearTimeout(copyResetTimer);
+    copyResetTimer = setTimeout(resetCopyButton, 1200);
+  }
+  function copyWithTextarea(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  async function copyResponseContent() {
+    const el = visibleResponseEl();
+    const area = $('resp-area');
+    if (!el || !area || area.classList.contains('hidden')) return;
+    const text = el.textContent || '';
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch (e) { copied = false; }
+    if (!copied) copied = copyWithTextarea(text);
+    if (!copied) vscode.postMessage({ type: 'copy-text', text: text });
+    flashCopyButton();
+  }
+  function selectResponseContent() {
+    const el = visibleResponseEl();
+    const area = $('resp-area');
+    if (!el || !area || area.classList.contains('hidden')) return false;
+    const sel = window.getSelection();
+    if (!sel) return false;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return true;
+  }
+  function isTextField(node) {
+    if (!node) return false;
+    if (node.nodeType !== 1) node = node.parentElement;
+    if (!node || !node.closest) return false;
+    const field = node.closest('input, textarea');
+    if (!field) return false;
+    if (field.tagName === 'INPUT') {
+      const type = (field.getAttribute('type') || 'text').toLowerCase();
+      if (type === 'button' || type === 'submit' || type === 'checkbox' || type === 'radio' || type === 'file' || type === 'hidden' || type === 'range' || type === 'color') return false;
+    }
+    return true;
+  }
+  function nodeInside(node, root) {
+    if (!node || !root) return false;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    return !!(el && (el === root || root.contains(el)));
+  }
+  function selectionContainedIn(root) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !root) return false;
+    for (let i = 0; i < sel.rangeCount; i++) {
+      const range = sel.getRangeAt(i);
+      if (!nodeInside(range.startContainer, root) || !nodeInside(range.endContainer, root)) return false;
+    }
+    return true;
+  }
+  function selectionHits(root) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !root) return false;
+    for (let i = 0; i < sel.rangeCount; i++) {
+      const range = sel.getRangeAt(i);
+      if (nodeInside(range.startContainer, root) || nodeInside(range.endContainer, root)) return true;
+      try { if (range.intersectsNode(root)) return true; } catch (err) {}
+    }
+    return false;
+  }
+  function clearTextFieldSelections(except) {
+    const fields = document.querySelectorAll('input, textarea');
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i];
+      if (field === except || !isTextField(field)) continue;
+      try {
+        const end = field.value.length;
+        if (field.selectionStart !== field.selectionEnd) field.setSelectionRange(end, end);
+      } catch (err) {}
+    }
+  }
+  function selectTextField(field) {
+    const len = field.value.length;
+    try { field.setSelectionRange(0, len); } catch (err) { try { field.select(); } catch (e2) {} }
+  }
+  let applyingSelection = false;
+  function applyScopedSelectAll() {
+    if (applyingSelection) return;
+    applyingSelection = true;
+    try {
+      const active = document.activeElement;
+      if (isTextField(active)) {
+        clearTextFieldSelections(active);
+        selectTextField(active);
+        const sel = window.getSelection();
+        if (sel && !selectionContainedIn(active)) sel.removeAllRanges();
+        return;
+      }
+      clearTextFieldSelections(null);
+      selectResponseContent();
+    } finally {
+      applyingSelection = false;
+    }
+  }
+  const nativeExecCommand = document.execCommand.bind(document);
+  document.execCommand = function (commandId, showUI, value) {
+    if (String(commandId).toLowerCase() === 'selectall') {
+      applyScopedSelectAll();
+      return true;
+    }
+    return nativeExecCommand(commandId, showUI, value);
+  };
+  $('resp-copy').addEventListener('click', () => { void copyResponseContent(); });
+  $('resp-pane').addEventListener('mousedown', function (e) {
+    if (isTextField(e.target)) return;
+    const active = document.activeElement;
+    if (isTextField(active)) active.blur();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'a' && e.key !== 'A') return;
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    const area = $('resp-area');
+    const hasResponse = !!(area && !area.classList.contains('hidden') && visibleResponseEl());
+    if (!hasResponse && !isTextField(document.activeElement)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    applyScopedSelectAll();
+  }, true);
+  let lastSelectionClamp = 0;
+  document.addEventListener('selectionchange', function () {
+    if (applyingSelection) return;
+    const now = Date.now();
+    if (now - lastSelectionClamp < 80) return;
+    const el = visibleResponseEl();
+    const area = $('resp-area');
+    if (!el || !area || area.classList.contains('hidden')) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const active = document.activeElement;
+    if (isTextField(active) && selectionContainedIn(active)) return;
+    if (selectionContainedIn(el)) return;
+    if (!selectionHits(el)) return;
+    lastSelectionClamp = now;
+    applyScopedSelectAll();
+  });
   function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
   function prettyJson(text){
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return null; }
@@ -1294,6 +1486,7 @@ ${UI_CSS}
   function renderResponse(payload) {
     lastResponse = payload;
     syncAiButtons();
+    resetCopyButton();
     $('resp-loading').classList.add('hidden');
     if (payload.error) {
       $('resp-empty').classList.remove('hidden');
