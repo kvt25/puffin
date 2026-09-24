@@ -4,7 +4,7 @@
 // --compressed, -k, -L and URL argument. Single/double quotes handled.
 
 import * as fs from 'fs';
-import { HttpMethod, KV, RequestBody, AuthConfig } from './models';
+import { HttpMethod, KV, RequestBody, AuthConfig, BodyMode, TLRequest } from './models';
 
 export function parseCurl(cmd: string): {
   method: HttpMethod; url: string; headers: KV[]; body: RequestBody; auth: AuthConfig;
@@ -142,4 +142,107 @@ function tokenize(cmd: string): string[] {
   }
   if (hasCur) out.push(cur);
   return out;
+}
+
+// ---------------- export: request -> cURL ----------------
+
+const DEFAULT_CONTENT_TYPES: Partial<Record<BodyMode, string>> = {
+  json: 'application/json', xml: 'application/xml', text: 'text/plain', graphql: 'application/json',
+  form: 'application/x-www-form-urlencoded', binary: 'application/octet-stream'
+};
+
+/** POSIX shell quoting: bare when every char is safe, otherwise single-quoted. */
+export function shellQuote(s: string): string {
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+export interface CurlExport {
+  command: string;
+  /** Parts of the request that could not be expressed in the command. */
+  warnings: string[];
+}
+
+/**
+ * Build a paste-safe cURL command mirroring what the sender would transmit.
+ * `sub` resolves {{vars}}; the default keeps templates as written.
+ */
+export function requestToCurl(req: TLRequest, sub: (s: string) => string = s => s): CurlExport {
+  const warnings: string[] = [];
+  const enabled = (rows?: KV[]) => (rows || [])
+    .filter(r => r.enabled !== false && r.key)
+    .map(r => ({ key: sub(r.key), value: sub(r.value ?? '') }));
+
+  let url = sub((req.url || '').trim());
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  try {
+    const u = new URL(url);
+    for (const q of enabled(req.queryParams)) u.searchParams.append(q.key, q.value);
+    url = u.toString();
+  } catch {
+    if (enabled(req.queryParams).length) warnings.push('URL is invalid, so query params were not appended.');
+  }
+
+  const headers = new Map<string, { key: string; value: string }>();
+  const setHeader = (key: string, value: string) => headers.set(key.toLowerCase(), { key, value });
+  for (const h of enabled(req.headers)) setHeader(h.key, h.value);
+
+  const mode: BodyMode = req.body?.mode || 'none';
+  let data: string[] = [];
+  if (mode === 'form') {
+    const encoded = new URLSearchParams(enabled(req.body?.form).map((r): [string, string] => [r.key, r.value])).toString();
+    if (encoded) data = ['--data-raw', shellQuote(encoded)];
+  } else if (mode === 'binary') {
+    const p = sub(req.body?.binaryPath || '');
+    if (p) data = ['--data-binary', shellQuote('@' + p)];
+    else warnings.push('Binary body has no file selected.');
+  } else if (mode !== 'none') {
+    const text = sub(req.body?.text || '');
+    if (text) data = ['--data-raw', shellQuote(text)];
+  }
+  const ct = DEFAULT_CONTENT_TYPES[mode];
+  if (data.length && ct && !headers.has('content-type')) setHeader('Content-Type', ct);
+
+  const authFlags: string[] = [];
+  const auth = req.auth || { type: 'none' };
+  const userPass = (u?: string, p?: string) => shellQuote(`${sub(u || '')}:${sub(p || '')}`);
+  switch (auth.type) {
+    case 'basic':
+      headers.delete('authorization');
+      authFlags.push('-u', userPass(auth.basic?.username, auth.basic?.password));
+      break;
+    case 'bearer':
+      setHeader('Authorization', `Bearer ${sub(auth.bearer?.token || '').replace(/[\r\n]+/g, '').trim()}`);
+      break;
+    case 'digest':
+      headers.delete('authorization');
+      authFlags.push('--digest', '-u', userPass(auth.digest?.username, auth.digest?.password));
+      break;
+    case 'ntlm': {
+      headers.delete('authorization');
+      const n = auth.ntlm;
+      const user = n?.domain ? `${n.domain}\\${n.username || ''}` : n?.username;
+      authFlags.push('--ntlm', '-u', userPass(user, n?.password));
+      break;
+    }
+    case 'oauth2':
+    case 'hawk':
+      warnings.push(`${auth.type === 'oauth2' ? 'OAuth2' : 'Hawk'} auth is computed per request and is not included.`);
+      break;
+  }
+
+  const method = (req.method || 'GET').toUpperCase();
+  const first = ['curl'];
+  if (method === 'HEAD') first.push('--head');
+  else if (!(method === 'GET' && !data.length) && !(method === 'POST' && data.length)) first.push('-X', shellQuote(method));
+  first.push(shellQuote(url));
+
+  const lines = [first.join(' ')];
+  for (const { key, value } of headers.values()) {
+    // curl drops "Key:" headers; "Key;" sends the header with an empty value.
+    lines.push(`-H ${shellQuote(value ? `${key}: ${value}` : `${key};`)}`);
+  }
+  if (authFlags.length) lines.push(authFlags.join(' '));
+  if (data.length) lines.push(data.join(' '));
+  return { command: lines.join(' \\\n  '), warnings };
 }

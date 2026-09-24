@@ -4,7 +4,7 @@
 const assert = require('assert');
 const http = require('http');
 
-const { parseCurl } = require('../../out/curl');
+const { parseCurl, requestToCurl } = require('../../out/curl');
 const { VarEngine } = require('../../out/vars');
 const { generateCode } = require('../../out/codegen');
 const { importPostman, exportToPostmanV21 } = require('../../out/postman-import');
@@ -62,6 +62,58 @@ async function main() {
     assert.strictEqual(r.method, 'GET');
     assert.strictEqual(r.headers.length, 2);
     assert.strictEqual(r.body.mode, 'none');
+  });
+
+  console.log('\n== cURL export ==');
+  const { execFileSync } = require('child_process');
+  const shellArgs = (cmd) => JSON.parse(execFileSync('/bin/sh', ['-c', `set -- ${cmd.replace(/^curl /, '')}; "${process.execPath}" -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "$@"`]).toString());
+  const baseReq = (over) => ({ id: 'x', name: 'x', method: 'GET', url: 'https://api.example.com/items', headers: [], createdAt: 0, updatedAt: 0, ...over });
+  await test('GET without body omits -X and quotes URL with query', () => {
+    const { command, warnings } = requestToCurl(baseReq({ queryParams: [{ key: 'q', value: 'a b', enabled: true }, { key: 'off', value: '1', enabled: false }] }));
+    assert.strictEqual(command, `curl 'https://api.example.com/items?q=a+b'`);
+    assert.deepStrictEqual(warnings, []);
+  });
+  await test('shell-escapes quotes, $ and backticks so the shell passes them verbatim', () => {
+    const body = `{"msg":"it's $HOME \`id\` \\n"}`;
+    const { command } = requestToCurl(baseReq({
+      method: 'POST',
+      headers: [{ key: 'X-Note', value: `O'Brien $(whoami)`, enabled: true }],
+      body: { mode: 'json', text: body }
+    }));
+    const args = shellArgs(command);
+    assert.deepStrictEqual(args, ['https://api.example.com/items', '-H', `X-Note: O'Brien $(whoami)`, '-H', 'Content-Type: application/json', '--data-raw', body]);
+  });
+  await test('round-trips through parseCurl', () => {
+    const { command } = requestToCurl(baseReq({
+      method: 'PUT',
+      headers: [{ key: 'Accept', value: 'application/json', enabled: true }],
+      body: { mode: 'json', text: `{"name":"kien's"}` }
+    }));
+    const r = parseCurl(command);
+    assert.strictEqual(r.method, 'PUT');
+    assert.strictEqual(r.url, 'https://api.example.com/items');
+    assert.strictEqual(r.body.text, `{"name":"kien's"}`);
+    assert.deepStrictEqual(r.headers.map(h => h.key), ['Accept', 'Content-Type']);
+  });
+  await test('substitutes vars, form body, basic auth, HEAD, empty header', () => {
+    const sub = (s) => s.replace(/\{\{host\}\}/g, 'h.io');
+    const form = requestToCurl(baseReq({
+      method: 'POST', url: '{{host}}/login',
+      headers: [{ key: 'X-Empty', value: '', enabled: true }],
+      body: { mode: 'form', form: [{ key: 'u', value: 'a&b', enabled: true }] },
+      auth: { type: 'basic', basic: { username: 'al', password: 'p w' } }
+    }), sub).command;
+    assert.deepStrictEqual(shellArgs(form), ['https://h.io/login', '-H', 'X-Empty;', '-H', 'Content-Type: application/x-www-form-urlencoded', '-u', 'al:p w', '--data-raw', 'u=a%26b']);
+    assert.strictEqual(requestToCurl(baseReq({ method: 'HEAD' })).command, 'curl --head https://api.example.com/items');
+  });
+  await test('bearer replaces explicit Authorization header; hawk warns', () => {
+    const { command } = requestToCurl(baseReq({
+      method: 'DELETE',
+      headers: [{ key: 'authorization', value: 'old', enabled: true }],
+      auth: { type: 'bearer', bearer: { token: 'tok\n' } }
+    }));
+    assert.deepStrictEqual(shellArgs(command), ['-X', 'DELETE', 'https://api.example.com/items', '-H', 'Authorization: Bearer tok']);
+    assert.strictEqual(requestToCurl(baseReq({ auth: { type: 'hawk', hawk: {} } })).warnings.length, 1);
   });
 
   console.log('\n== variable engine ==');

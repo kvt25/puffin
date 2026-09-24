@@ -124,6 +124,11 @@ export class RequestPanelManager {
           void vscode.commands.executeCommand('puffin.aiGenerateTests');
           break;
         }
+        case 'copy-curl': {
+          const draft = normalizeRequest(m.request, cur.req);
+          void vscode.commands.executeCommand('puffin.copyRequestAsCurl', { request: draft });
+          break;
+        }
         case 'copy-text': {
           await vscode.env.clipboard.writeText(String(m.text ?? ''));
           break;
@@ -264,6 +269,8 @@ ${UI_CSS}
   .composer #method { min-width: 6.2rem; }
   .composer #url { flex:1 1 auto; min-width:0; width:auto; padding-left: 12px; }
   .composer #saveBtn { padding: 6px 10px; opacity: .5; font-size: 12px; }
+  .composer #curlBtn { padding: 6px 10px; opacity: .72; font-size: 12px; }
+  .composer #curlBtn:hover { opacity: 1; }
   .composer #saveBtn:not(:disabled) { opacity: .85; }
   .composer #send { padding: 7px 16px; margin-left: 2px; }
   .layout-switch { display:flex; flex:0 0 auto; gap:2px; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill); }
@@ -463,6 +470,7 @@ ${UI_CSS}
     <option value="TRACE">TRACE</option>
   </select>
   <input type="text" id="url" placeholder="https://api.example.com/path?key={{apiKey}}" spellcheck="false">
+  <button id="curlBtn" class="ghost" title="Copy this request as a cURL command (variables resolved)">cURL</button>
   <button id="saveBtn" class="ghost" disabled>Save</button>
   <button id="send">Send</button>
   </div>
@@ -865,6 +873,7 @@ ${UI_CSS}
     });
     // HTTP-only controls stay visible but method is meaningless off-HTTP
     $('method').disabled = p !== 'http';
+    $('curlBtn').disabled = p !== 'http';
     const lock = $('proto-lock');
     if (lock) lock.classList.toggle('hidden', p === 'http' || isProLic());
     const placeholders = {
@@ -961,6 +970,7 @@ ${UI_CSS}
     vscode.postMessage({ type: 'send', request: collect() });
     showSending();
   });
+  $('curlBtn').addEventListener('click', () => vscode.postMessage({ type: 'copy-curl', request: collect() }));
   $('saveBtn').addEventListener('click', async () => {
     vscode.postMessage({ type: 'save', request: collect() });
     $('saveBtn').disabled = true;

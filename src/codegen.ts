@@ -1,4 +1,5 @@
 import { TLRequest } from './models';
+import { shellQuote } from './curl';
 
 export type CodeLang =
   | 'curl' | 'node:axios' | 'node:fetch' | 'python:requests'
@@ -19,9 +20,9 @@ export function generateCode(req: TLRequest, url: string, headers: Record<string
 
   // ---- curl ----
   {
-    const parts = [`curl -X ${req.method} '${url}'`];
-    for (const [k, v] of headerLines) parts.push(`  -H ${q(`${k}: ${v}`)}`);
-    if (bodyText !== undefined) parts.push(`  --data-raw ${q(bodyText)}`);
+    const parts = [`curl -X ${shellQuote(req.method)} ${shellQuote(url)}`];
+    for (const [k, v] of headerLines) parts.push(`  -H ${shellQuote(`${k}: ${v}`)}`);
+    if (bodyText !== undefined) parts.push(`  --data-raw ${shellQuote(bodyText)}`);
     out.push({ lang: 'curl', label: 'cURL', code: parts.join(' \\\n') });
   }
 

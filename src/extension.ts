@@ -3,7 +3,7 @@ import * as path from 'path';
 import { Store } from './store';
 import { VarEngine } from './vars';
 import { CookieJar, SendOptions, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode } from './sender';
-import { parseCurl } from './curl';
+import { parseCurl, requestToCurl } from './curl';
 import { importPostman, exportToPostmanV21 } from './postman-import';
 import { importThunderClientFromDisk } from './thunder-client-import';
 import { CollectionRunner, RunnerRunReport } from './runner';
@@ -938,29 +938,25 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }
 
+  // arg: request id, sidebar node, or { request } with an unsaved draft from the request panel
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.copyRequestAsCurl', async (arg?: any) => {
-    const id = typeof arg === 'string' ? arg : arg?.node?.id;
+    const draft: TLRequest | undefined = arg?.request;
+    const id = draft?.id ?? (typeof arg === 'string' ? arg : arg?.node?.id ?? lastSent?.requestId);
     const found = id ? store.findRequest(id) : undefined;
-    if (!found) return;
-    const resolved = await resolveVarsFor(found.col);
+    const req = draft ?? found?.req;
+    if (!req) {
+      vscode.window.showInformationMessage('Open or select a request to copy it as cURL.');
+      return;
+    }
+    if ((req.protocol || 'http') !== 'http') {
+      vscode.window.showWarningMessage(`Copy as cURL only supports HTTP requests (this one is ${protocolLabel(req.protocol!)}).`);
+      return;
+    }
+    const resolved = await resolveVarsFor(found?.col);
     const engine = varEngine();
-    const headers: Record<string, string> = {};
-    for (const h of engine.substituteAll(found.req.headers, resolved.vars)) {
-      if (h.enabled !== false && h.key) headers[h.key] = h.value ?? '';
-    }
-    const url = buildFinalUrl(found.req, engine, resolved.vars);
-    const parts = [`curl -X ${found.req.method} '${url}'`];
-    for (const [k, v] of Object.entries(headers)) parts.push(`  -H '${k}: ${v}'`);
-    const mode = found.req.body?.mode || 'none';
-    if (mode === 'form') {
-      for (const kv of engine.substituteAll(found.req.body?.form, resolved.vars)) {
-        if (kv.enabled !== false) parts.push(`  -d '${kv.key}=${kv.value}'`);
-      }
-    } else if (mode !== 'none' && found.req.body?.text) {
-      parts.push(`  --data-raw '${engine.substitute(found.req.body.text, resolved.vars)}'`);
-    }
-    await vscode.env.clipboard.writeText(parts.join(' \\\n'));
-    vscode.window.showInformationMessage('Copied as cURL.');
+    const { command, warnings } = requestToCurl(req, s => engine.substitute(s, resolved.vars));
+    await vscode.env.clipboard.writeText(command);
+    vscode.window.showInformationMessage(['Copied as cURL.', ...warnings].join(' '));
   }));
 
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.setAuthForRequest', async () => {
