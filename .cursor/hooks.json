@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [{ "command": ".cursor/hooks/log.sh" }],
+    "preToolUse": [{ "command": ".cursor/hooks/log.sh" }],
+    "postToolUse": [{ "command": ".cursor/hooks/log.sh" }],
+    "postToolUseFailure": [{ "command": ".cursor/hooks/log.sh" }],
+    "subagentStart": [{ "command": ".cursor/hooks/log.sh" }],
+    "subagentStop": [{ "command": ".cursor/hooks/log.sh" }],
+    "afterAgentResponse": [{ "command": ".cursor/hooks/log.sh" }],
+    "stop": [{ "command": ".cursor/hooks/log.sh" }]
+  }
+}

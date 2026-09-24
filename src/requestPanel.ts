@@ -693,7 +693,7 @@ ${UI_CSS}
         <button type="button" class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
         <button type="button" class="subtab" data-rv="timeline">Timeline</button>
       </div>
-      <button type="button" class="ghost" id="resp-copy" title="Copy this response view">Copy</button>
+      <button type="button" class="ghost" id="resp-copy" title="Copy this response view. Triple-click the body to copy.">Copy</button>
     </div>
     <pre class="body-view" id="rv-body"></pre>
     <pre class="body-view hidden" id="rv-raw"></pre>
@@ -1228,6 +1228,16 @@ ${UI_CSS}
   };
   $('resp-copy').addEventListener('click', () => { void copyResponseContent(); });
   $('resp-pane').addEventListener('mousedown', function (e) {
+    if (e.detail === 3 && e.button === 0) {
+      const el = visibleResponseEl();
+      const area = $('resp-area');
+      if (el && area && !area.classList.contains('hidden') && nodeInside(e.target, el)) {
+        e.preventDefault();
+        selectResponseContent();
+        void copyResponseContent();
+        return;
+      }
+    }
     if (isTextField(e.target)) return;
     const active = document.activeElement;
     if (isTextField(active)) active.blur();
