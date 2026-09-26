@@ -213,7 +213,7 @@ export async function requirePro(
   if (choice === 'Activate License') {
     void vscode.commands.executeCommand('puffin.activateLicense');
   } else if (choice === 'Learn More') {
-    void vscode.env.openExternal(vscode.Uri.parse('https://github.com/kienvo/thunder-pro#free-vs-pro'));
+    void vscode.env.openExternal(vscode.Uri.parse('https://github.com/kienvo/puffin#free-vs-pro'));
   }
   void ctx;
   return false;

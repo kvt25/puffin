@@ -7,7 +7,7 @@ A fast, local-first REST client for VS Code. Free for commercial use, unlimited 
 ## Install
 
 ```bash
-cd ~/personal/thunder-pro
+cd ~/personal/puffin
 yarn install
 yarn compile
 npx vsce package          # produces puffin-1.0.0.vsix
