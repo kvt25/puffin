@@ -269,8 +269,6 @@ ${UI_CSS}
   .composer #method { min-width: 6.2rem; }
   .composer #url { flex:1 1 auto; min-width:0; width:auto; padding-left: 12px; }
   .composer #saveBtn { padding: 6px 10px; opacity: .5; font-size: 12px; }
-  .composer #curlBtn { padding: 6px 10px; opacity: .72; font-size: 12px; }
-  .composer #curlBtn:hover { opacity: 1; }
   .composer #saveBtn:not(:disabled) { opacity: .85; }
   .composer #send { padding: 7px 16px; margin-left: 2px; }
   .layout-switch { display:flex; flex:0 0 auto; gap:2px; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill); }
@@ -328,12 +326,17 @@ ${UI_CSS}
     color:transparent; -webkit-text-fill-color:transparent;
   }
   select.method { width:auto; flex:0 0 auto; font-weight:600; text-transform:uppercase; }
+  .req-tools {
+    display:flex; align-items:center; gap:8px; margin-top:12px; flex-shrink:0; min-width:0;
+  }
   .tabs {
-    display:flex; gap:2px; margin-top:12px; flex-shrink:0; flex-wrap:nowrap;
+    display:flex; gap:2px; margin-top:0; flex:0 1 auto; min-width:0; flex-wrap:nowrap;
     padding: 3px; background: var(--tl-fill); border-radius: var(--tl-pill);
     width: fit-content; max-width: 100%; overflow-x: auto;
     position: relative; z-index: 2;
   }
+  #curlBtn { margin-left:auto; padding:6px 10px; opacity:.72; font-size:12px; flex-shrink:0; }
+  #curlBtn:hover { opacity:1; }
   .tab { padding:6px 12px; opacity:.5; font-size:12.5px; border-radius: var(--tl-pill); letter-spacing: -0.01em; cursor:pointer; }
   .tab:hover { opacity:.85; background: transparent; }
   .tab.active {
@@ -470,7 +473,6 @@ ${UI_CSS}
     <option value="TRACE">TRACE</option>
   </select>
   <input type="text" id="url" placeholder="https://api.example.com/path?key={{apiKey}}" spellcheck="false">
-  <button id="curlBtn" class="ghost" title="Copy this request as a cURL command (variables resolved)">cURL</button>
   <button id="saveBtn" class="ghost" disabled>Save</button>
   <button id="send">Send</button>
   </div>
@@ -488,6 +490,7 @@ ${UI_CSS}
 <div class="workspace" id="workspace" data-layout="${layout}">
 <div class="req-pane" id="req-pane">
 
+<div class="req-tools">
 <div class="tabs">
   <button type="button" class="tab active" data-pane="query">Query <span class="tab-count" id="count-query"></span></button>
   <button type="button" class="tab" data-pane="headers">Headers <span class="tab-count" id="count-headers"></span></button>
@@ -495,6 +498,8 @@ ${UI_CSS}
   <button type="button" class="tab" data-pane="protocol">Protocol</button>
   <button type="button" class="tab" data-pane="auth">Auth</button>
   <button type="button" class="tab" data-pane="scripts">Scripts</button>
+</div>
+<button id="curlBtn" class="ghost" title="Copy this request as a cURL command (variables resolved)">cURL</button>
 </div>
 
 <div class="pane active" id="pane-query">
