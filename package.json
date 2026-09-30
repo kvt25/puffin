@@ -9,7 +9,7 @@
   "license": "MIT",
   "icon": "media/icon.png",
   "engines": {
-    "vscode": "^1.84.0"
+    "vscode": "^1.95.0"
   },
   "categories": [
     "Other",
@@ -265,6 +265,89 @@
         "command": "puffin.aiGenerateTests",
         "title": "AI: Generate Tests for Last Response (Pro)",
         "category": "Puffin"
+      },
+      {
+        "command": "puffin.showAgentReview",
+        "title": "Show Agent Draft Review",
+        "category": "Puffin"
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "puffin_getCapabilities",
+        "displayName": "Puffin: Get capabilities",
+        "toolReferenceName": "puffinGetCapabilities",
+        "modelDescription": "Return the Puffin draft-bundle schema, supported body types, checks, and integration limits. Does not read secrets or send requests.",
+        "userDescription": "Read which Puffin draft bundles this editor can stage.",
+        "inputSchema": { "type": "object", "properties": {} }
+      },
+      {
+        "name": "puffin_getContext",
+        "displayName": "Puffin: Get context",
+        "toolReferenceName": "puffinGetContext",
+        "modelDescription": "Return the selected local environment, tenant, collection revisions, and opaque auth references. Never returns secret values, history, or request bodies.",
+        "userDescription": "Read the local Puffin environment and collection revisions.",
+        "inputSchema": { "type": "object", "properties": {} }
+      },
+      {
+        "name": "puffin_stageDraft",
+        "displayName": "Puffin: Stage draft",
+        "toolReferenceName": "puffinStageDraft",
+        "modelDescription": "Validate and stage a puffin.draftBundle.v1 bundle. Returns draftId, revision, and unresolved inputs. Does not save collections or send HTTP. Do not set approved.",
+        "userDescription": "Stage a Puffin request draft for review.",
+        "inputSchema": {
+          "type": "object",
+          "required": ["bundle"],
+          "properties": {
+            "bundle": {
+              "type": "object",
+              "description": "Draft bundle object matching puffin.draftBundle.v1. Do not include secrets or approved."
+            }
+          }
+        }
+      },
+      {
+        "name": "puffin_reviewDraft",
+        "displayName": "Puffin: Review draft",
+        "toolReferenceName": "puffinReviewDraft",
+        "modelDescription": "Open the editable Puffin review panel for a staged draft revision. The user decides Apply and Run. Do not set approved.",
+        "userDescription": "Open a staged Puffin draft for review.",
+        "inputSchema": {
+          "type": "object",
+          "required": ["draftId", "revision"],
+          "properties": {
+            "draftId": { "type": "string" },
+            "revision": { "type": "number" }
+          }
+        }
+      },
+      {
+        "name": "puffin_getReviewStatus",
+        "displayName": "Puffin: Review status",
+        "toolReferenceName": "puffinGetReviewStatus",
+        "modelDescription": "Report whether a Puffin review is pending, cancelled, applied, or running, plus generated request ids and run id. Does not return secrets or request bodies.",
+        "userDescription": "Check whether a Puffin draft was applied or is still in review.",
+        "inputSchema": {
+          "type": "object",
+          "required": ["reviewId"],
+          "properties": {
+            "reviewId": { "type": "string" }
+          }
+        }
+      },
+      {
+        "name": "puffin_getRunResult",
+        "displayName": "Puffin: Run result",
+        "toolReferenceName": "puffinGetRunResult",
+        "modelDescription": "Return a redacted Puffin run result: status, timing, assertion outcomes, and a bounded response preview. Never returns credentials or raw customer data.",
+        "userDescription": "Read the redacted result of a Puffin run.",
+        "inputSchema": {
+          "type": "object",
+          "required": ["runId"],
+          "properties": {
+            "runId": { "type": "string" }
+          }
+        }
       }
     ],
     "menus": {
@@ -443,7 +526,7 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -w -p ./",
-    "test": "yarn compile && node out/test/runTest.js",
+    "test": "yarn compile && node src/test/runTests.js",
     "package": "vsce package",
     "reinstall": "bash scripts/reinstall-vscode.sh",
     "cli": "yarn compile && node out/cli.js"
