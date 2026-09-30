@@ -575,6 +575,246 @@ async function main() {
     assert.strictEqual(store2.collections[0].root.children.length, 1);
   });
 
+  console.log('\n== shared environment variable keys ==');
+  const osEnv = require('os');
+  const fspEnv = require('fs').promises;
+  const pathEnv = require('path');
+  const { Store } = require('../../out/store');
+  const { SingleFileAdapter } = require('../../out/storage');
+  const { VarEngine: EnvVarEngine } = require('../../out/vars');
+
+  function varValue(env, key) {
+    const row = (env.variables || []).find(v => v.key === key);
+    return row ? row.value : undefined;
+  }
+  function varEnabled(env, key) {
+    const row = (env.variables || []).find(v => v.key === key);
+    return row ? row.enabled !== false : undefined;
+  }
+
+  async function envStore() {
+    const dir = await fspEnv.mkdtemp(pathEnv.join(osEnv.tmpdir(), 'puffin-env-'));
+    const file = pathEnv.join(dir, 'puffin-data.json');
+    const store = new Store(new SingleFileAdapter(() => file));
+    await store.load();
+    return { store, file };
+  }
+
+  await test('new environments share variable names and keep their own values', async () => {
+    const { store } = await envStore();
+    const dev = await store.addEnvironment('Dev', [{ key: 'host', value: 'dev.local', enabled: true }]);
+    const staging = await store.addEnvironment('Staging');
+    const prod = await store.addEnvironment('Prod', [{ key: 'token', value: 'prod-token', enabled: true }]);
+    assert.strictEqual(varValue(dev, 'host'), 'dev.local');
+    assert.strictEqual(varValue(staging, 'host'), '');
+    assert.strictEqual(varValue(prod, 'host'), '');
+    assert.strictEqual(varValue(dev, 'token'), '');
+    assert.strictEqual(varValue(staging, 'token'), '');
+    assert.strictEqual(varValue(prod, 'token'), 'prod-token');
+    for (const env of store.environments) {
+      assert.deepStrictEqual(env.variables.map(v => v.key).sort(), ['host', 'token']);
+    }
+  });
+
+  await test('creating, editing, renaming, and deleting a variable applies the key to every environment', async () => {
+    const { store } = await envStore();
+    const dev = await store.addEnvironment('Dev', [{ key: 'host', value: 'dev.local', enabled: true }]);
+    const prod = await store.addEnvironment('Prod', [{ key: 'host', value: 'prod.example', enabled: true }]);
+    await store.saveActiveEnvironment(prod.id);
+
+    await store.saveEnvironmentVariables(dev.id, [
+      { originalKey: 'host', key: 'host', value: 'dev.local', enabled: true, isSecret: false },
+      { originalKey: '', key: 'region', value: 'us', enabled: true, isSecret: false }
+    ], [], ['host']);
+
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'region'), 'us');
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'region'), '');
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'host'), 'prod.example');
+    assert.strictEqual(store.activeEnvironmentId, prod.id);
+
+    await store.saveEnvironmentVariables(dev.id, [
+      { originalKey: 'host', key: 'host', value: 'dev.changed', enabled: false, isSecret: false },
+      { originalKey: 'region', key: 'region', value: 'us', enabled: true, isSecret: false }
+    ], [], ['host', 'region']);
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'host'), 'dev.changed');
+    assert.strictEqual(varEnabled(store.findEnvironment(dev.id), 'host'), false);
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'host'), 'prod.example');
+    assert.strictEqual(varEnabled(store.findEnvironment(prod.id), 'host'), true);
+
+    await store.saveEnvironmentVariables(prod.id, [
+      { originalKey: 'host', key: 'baseUrl', value: 'https://prod.example', enabled: true, isSecret: false },
+      { originalKey: 'region', key: 'region', value: 'eu', enabled: true, isSecret: false }
+    ], [], ['host', 'region']);
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'baseUrl'), 'dev.changed');
+    assert.strictEqual(store.findEnvironment(dev.id).variables.some(v => v.key === 'host'), false);
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'baseUrl'), 'https://prod.example');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'region'), 'us');
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'region'), 'eu');
+    assert.strictEqual(varEnabled(store.findEnvironment(dev.id), 'baseUrl'), false);
+
+    await store.saveEnvironmentVariables(dev.id, [
+      { originalKey: 'baseUrl', key: 'baseUrl', value: 'dev.changed', enabled: false, isSecret: false }
+    ], [], ['baseUrl', 'region']);
+    assert.strictEqual(store.findEnvironment(dev.id).variables.some(v => v.key === 'region'), false);
+    assert.strictEqual(store.findEnvironment(prod.id).variables.some(v => v.key === 'region'), false);
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'baseUrl'), 'https://prod.example');
+  });
+
+  await test('active environment resolves {{vars}} and a linked collection env still wins', async () => {
+    const { store } = await envStore();
+    const dev = await store.addEnvironment('Dev', [{ key: 'host', value: 'dev.local', enabled: true }]);
+    const prod = await store.addEnvironment('Prod');
+    await store.saveEnvironmentVariables(prod.id, [
+      { originalKey: 'host', key: 'host', value: 'prod.example', enabled: true, isSecret: false }
+    ], [], ['host']);
+    await store.saveActiveEnvironment(prod.id);
+    const engine = new EnvVarEngine(
+      () => store.environments,
+      async () => undefined,
+      () => store.activeEnvironmentId
+    );
+    const active = await engine.resolve(null);
+    assert.strictEqual(active.env.id, prod.id);
+    assert.strictEqual(active.vars.get('host'), 'prod.example');
+    assert.strictEqual(engine.substitute('https://{{host}}/{{missing}}', active.vars), 'https://prod.example/{{missing}}');
+    const linked = await engine.resolve([dev.id]);
+    assert.strictEqual(linked.env.id, dev.id);
+    assert.strictEqual(linked.vars.get('host'), 'dev.local');
+    assert.strictEqual(engine.substitute('https://{{host}}', linked.vars), 'https://dev.local');
+    await store.saveActiveEnvironment(null);
+    const none = await engine.resolve(null);
+    assert.strictEqual(none.env, undefined);
+    assert.strictEqual(engine.substitute('https://{{host}}', none.vars), 'https://{{host}}');
+  });
+
+  await test('load aligns the union of keys without replacing existing values', async () => {
+    const { store, file } = await envStore();
+    const data = {
+      version: 1,
+      collections: [],
+      history: [],
+      activeEnvironmentId: 'prod',
+      environments: [
+        { id: 'dev', name: 'Dev', variables: [{ key: 'host', value: 'dev.local', enabled: true }], secretVariables: [], createdAt: 1, updatedAt: 1 },
+        { id: 'prod', name: 'Prod', variables: [{ key: 'token', value: 'sek', enabled: false }], secretVariables: [], createdAt: 1, updatedAt: 1 }
+      ]
+    };
+    await new SingleFileAdapter(() => file).persist(data);
+    await store.load();
+    const dev = store.findEnvironment('dev');
+    const prod = store.findEnvironment('prod');
+    assert.strictEqual(varValue(dev, 'host'), 'dev.local');
+    assert.strictEqual(varValue(dev, 'token'), '');
+    assert.strictEqual(varValue(prod, 'token'), 'sek');
+    assert.strictEqual(varEnabled(prod, 'token'), false);
+    assert.strictEqual(varValue(prod, 'host'), '');
+    assert.strictEqual(store.activeEnvironmentId, 'prod');
+    const again = new Store(new SingleFileAdapter(() => file));
+    await again.load();
+    assert.strictEqual(varValue(again.findEnvironment('dev'), 'host'), 'dev.local');
+    assert.strictEqual(varValue(again.findEnvironment('prod'), 'token'), 'sek');
+    assert.strictEqual(varValue(again.findEnvironment('prod'), 'host'), '');
+  });
+
+  await test('import, in-place add, and replacement add share new keys and do not copy values', async () => {
+    const { store } = await envStore();
+    const dev = await store.addEnvironment('Dev', [{ key: 'host', value: 'dev.local', enabled: true }]);
+    await store.insertImported([], [{
+      id: 'imp', name: 'Imported', variables: [{ key: 'token', value: 'imported-token', enabled: true }],
+      secretVariables: [], createdAt: 1, updatedAt: 1
+    }]);
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'token'), '');
+    assert.strictEqual(varValue(store.findEnvironment('imp'), 'token'), 'imported-token');
+    assert.strictEqual(varValue(store.findEnvironment('imp'), 'host'), '');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'host'), 'dev.local');
+
+    const live = store.findEnvironment(dev.id);
+    live.variables.push({ key: 'zone', value: 'a', enabled: true });
+    await store.updateEnvironment(live);
+    assert.strictEqual(varValue(store.findEnvironment('imp'), 'zone'), '');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'zone'), 'a');
+
+    const next = JSON.parse(JSON.stringify(store.findEnvironment('imp')));
+    next.variables.push({ key: 'region', value: 'eu', enabled: true });
+    await store.updateEnvironment(next);
+    assert.strictEqual(store.findEnvironment('imp').id, 'imp');
+    assert.strictEqual(varValue(store.findEnvironment('imp'), 'region'), 'eu');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'region'), '');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'host'), 'dev.local');
+
+    const removed = JSON.parse(JSON.stringify(store.findEnvironment(dev.id)));
+    removed.variables = removed.variables.filter(v => v.key !== 'region');
+    await store.updateEnvironment(removed);
+    assert.strictEqual(store.findEnvironment(dev.id).variables.some(v => v.key === 'region'), false);
+    assert.strictEqual(store.findEnvironment('imp').variables.some(v => v.key === 'region'), false);
+    assert.strictEqual(varValue(store.findEnvironment('imp'), 'token'), 'imported-token');
+  });
+
+  await test('rename keeps each environment value, including secrets, and a colliding rename does not delete the target', async () => {
+    const { store } = await envStore();
+    const dev = await store.addEnvironment('Dev');
+    const prod = await store.addEnvironment('Prod');
+    dev.variables = [{ key: 'pw', value: '', enabled: true, isSecret: true }];
+    dev.secretVariables = [{ id: 'sec-dev', key: 'pw' }];
+    prod.variables = [{ key: 'pw', value: '', enabled: true, isSecret: true }, { key: 'host', value: 'prod', enabled: true }];
+    prod.secretVariables = [{ id: 'sec-prod', key: 'pw' }];
+    await store.updateEnvironment(dev);
+    await store.saveEnvironmentVariables(dev.id, [
+      { originalKey: 'pw', key: 'password', value: '', enabled: true, isSecret: true },
+      { originalKey: 'host', key: 'host', value: 'dev', enabled: true, isSecret: false }
+    ], [{ id: 'sec-dev', key: 'password' }], ['pw', 'host']);
+    assert.strictEqual(store.findEnvironment(prod.id).secretVariables.find(s => s.key === 'password').id, 'sec-prod');
+    assert.strictEqual(store.findEnvironment(dev.id).secretVariables.find(s => s.key === 'password').id, 'sec-dev');
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'host'), 'prod');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'host'), 'dev');
+    assert.strictEqual(store.findEnvironment(prod.id).variables.some(v => v.key === 'pw'), false);
+
+    await store.saveEnvironmentVariables(dev.id, [
+      { originalKey: 'password', key: 'host', value: '', enabled: true, isSecret: true },
+      { originalKey: 'host', key: 'host', value: 'dev2', enabled: true, isSecret: false }
+    ], [{ id: 'sec-dev', key: 'password' }], ['password', 'host']);
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'host'), 'prod');
+    assert.ok(store.findEnvironment(prod.id).secretVariables.some(s => s.key === 'password' && s.id === 'sec-prod'));
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'host'), 'dev2');
+  });
+
+  await test('chained renames keep each environment value on the renamed key', async () => {
+    const { store } = await envStore();
+    const dev = await store.addEnvironment('Dev', [
+      { key: 'a', value: '1', enabled: true },
+      { key: 'b', value: '2', enabled: true }
+    ]);
+    const prod = await store.addEnvironment('Prod', [
+      { key: 'a', value: '3', enabled: true },
+      { key: 'b', value: '4', enabled: true }
+    ]);
+    await store.saveEnvironmentVariables(dev.id, [
+      { originalKey: 'a', key: 'b', value: '1', enabled: true, isSecret: false },
+      { originalKey: 'b', key: 'c', value: '2', enabled: true, isSecret: false }
+    ], [], ['a', 'b']);
+    assert.deepStrictEqual(
+      store.findEnvironment(prod.id).variables.map(v => [v.key, v.value]),
+      [['b', '3'], ['c', '4']]
+    );
+    assert.deepStrictEqual(
+      store.findEnvironment(dev.id).variables.map(v => [v.key, v.value]),
+      [['b', '1'], ['c', '2']]
+    );
+  });
+
+  await test('a stale editor does not delete keys it never showed', async () => {
+    const { store } = await envStore();
+    const dev = await store.addEnvironment('Dev', [{ key: 'host', value: 'dev', enabled: true }]);
+    const prod = await store.addEnvironment('Prod', [{ key: 'host', value: 'prod', enabled: true }]);
+    store.findEnvironment(prod.id).variables.push({ key: 'token', value: 'keep-me', enabled: true });
+    await store.saveEnvironmentVariables(dev.id, [
+      { originalKey: 'host', key: 'host', value: 'dev2', enabled: true, isSecret: false }
+    ], [], ['host']);
+    assert.strictEqual(varValue(store.findEnvironment(prod.id), 'token'), 'keep-me');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'host'), 'dev2');
+    assert.strictEqual(varValue(store.findEnvironment(dev.id), 'token'), '');
+  });
+
   console.log('\n== Pro: license core ==');
   await test('dev-key offline check', () => {
     const { validateOfflineDevKey } = require('../../out/licenseCore');

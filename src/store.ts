@@ -6,6 +6,10 @@ import {
   PersistenceAdapter, PersistedData, PersistHint,
   SingleFileAdapter, normalizeData, EMPTY_DATA
 } from './storage';
+import {
+  EnvironmentVariableDraft, alignEnvironmentVariableKeys,
+  applyEnvironmentVariableDrafts, propagateReplacedVariableKeys
+} from './envVars';
 
 export type StoreChangeListener = () => void;
 
@@ -55,6 +59,9 @@ export class Store {
       this.data = normalizeData(await this.adapterResolver().load());
     } catch {
       this.data = { ...EMPTY_DATA, collections: [], environments: [], history: [] };
+    }
+    if (alignEnvironmentVariableKeys(this.data.environments)) {
+      await this.persist({ kind: 'environment' });
     }
   }
 
@@ -243,6 +250,7 @@ export class Store {
   async addEnvironment(name: string, variables: EnvironmentKV[] = []): Promise<TLEnvironment> {
     const e: TLEnvironment = { id: genId(), name, variables, secretVariables: [], createdAt: Date.now(), updatedAt: Date.now() };
     this.data.environments.push(e);
+    alignEnvironmentVariableKeys(this.data.environments);
     await this.persist({ kind: 'environment' });
     return e;
   }
@@ -252,6 +260,34 @@ export class Store {
   }
 
   async updateEnvironment(env: TLEnvironment): Promise<void> {
+    const current = this.findEnvironment(env.id);
+    if (!current) return;
+    if (current !== env) {
+      propagateReplacedVariableKeys(this.data.environments, current, env);
+      current.name = env.name;
+      current.variables = env.variables;
+      current.secretVariables = env.secretVariables ?? [];
+    }
+    alignEnvironmentVariableKeys(this.data.environments);
+    current.updatedAt = Date.now();
+    await this.persist({ kind: 'environment' });
+  }
+
+  /**
+   * Save the variable editor for one environment.
+   * The name is shared; the value stays on this environment.
+   * `loadedKeys` is what that editor was showing — keys added elsewhere since
+   * then are kept. Omit it when `drafts` is the full list.
+   */
+  async saveEnvironmentVariables(
+    envId: string,
+    drafts: EnvironmentVariableDraft[],
+    secretVariables: SecretEntry[] = [],
+    loadedKeys?: string[]
+  ): Promise<void> {
+    const env = this.findEnvironment(envId);
+    if (!env) return;
+    applyEnvironmentVariableDrafts(this.data.environments, envId, drafts, secretVariables, loadedKeys);
     env.updatedAt = Date.now();
     await this.persist({ kind: 'environment' });
   }
@@ -270,6 +306,7 @@ export class Store {
     copy.id = genId(); copy.name = `${src.name} copy`;
     copy.createdAt = copy.updatedAt = Date.now();
     this.data.environments.push(copy);
+    alignEnvironmentVariableKeys(this.data.environments);
     await this.persist({ kind: 'environment' });
     return copy;
   }
@@ -298,6 +335,7 @@ export class Store {
   async insertImported(cols: TLCollection[], envs: TLEnvironment[]): Promise<void> {
     this.data.collections.push(...cols);
     this.data.environments.push(...envs);
+    alignEnvironmentVariableKeys(this.data.environments);
     await this.persist({ kind: 'bulk' });
   }
 

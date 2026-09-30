@@ -618,7 +618,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     const env = store.findEnvironment(envId);
     if (!env) return;
     await envPanels.show(env, {
-      onSave: e => store.updateEnvironment(e),
+      onSave: (envId, drafts, secrets, loadedKeys) => store.saveEnvironmentVariables(envId, drafts, secrets, loadedKeys),
       secretGet, secretSet, secretDelete
     });
   }
