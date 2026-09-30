@@ -839,6 +839,9 @@ async function main() {
     assert.ok(doc.paths['/v1/pets/{id}']?.get, JSON.stringify(doc.paths));
   });
 
+  const { runAgentBridgeTests } = require('../../out/test/agentBridge');
+  await runAgentBridgeTests(test);
+
   console.log('\n== LIVE WS + SSE smoke test ==');
   await test('websocket echo over dispatchRequest', async () => {
     const WebSocket = require('ws');

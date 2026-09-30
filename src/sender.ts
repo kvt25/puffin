@@ -34,6 +34,8 @@ export interface SendOptions {
   timeoutMs: number;
   followRedirects: boolean;
   rememberCookies: boolean;
+  /** Skip HTTP(S)/SOCKS proxy env vars. Agent runs set this so local calls stay on-box. */
+  ignoreProxy?: boolean;
   cookieJar: CookieJar;
   varEngine: VarEngine;
   vars: Map<string, string>;
@@ -171,7 +173,7 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
   };
 
   // --- network ---
-  const proxy =
+  const proxy = opts.ignoreProxy ? undefined :
     process.env.HTTPS_PROXY || process.env.https_proxy ||
     process.env.ALL_PROXY || process.env.all_proxy ||
     process.env.HTTP_PROXY || process.env.http_proxy;

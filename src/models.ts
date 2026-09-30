@@ -54,6 +54,12 @@ export interface Script {
   code: string;
 }
 
+/** Links a saved request back to an agent draft case so re-staging updates it. */
+export interface AgentRequestLink {
+  bundleId: string;
+  caseKey: string;
+}
+
 export interface TLRequest {
   id: string;
   kind?: 'request';
@@ -65,6 +71,8 @@ export interface TLRequest {
   body?: RequestBody;
   auth?: AuthConfig;
   scripts?: { preRequest?: Script[]; test?: Script[] };
+  /** Present after an agent draft is applied. Unknown to older builds and ignored by them. */
+  agent?: AgentRequestLink;
   /** Transport protocol. Undefined = 'http' (backward compatible). Non-HTTP is Pro. */
   protocol?: Protocol;
   ws?: WebSocketConfig;

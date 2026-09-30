@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { Store } from './store';
 import { VarEngine } from './vars';
-import { CookieJar, SendOptions, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode } from './sender';
+import { CookieJar, SendOptions, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, sendRequest } from './sender';
 import { parseCurl, requestToCurl } from './curl';
 import { importPostman, exportToPostmanV21 } from './postman-import';
 import { importThunderClientFromDisk } from './thunder-client-import';
@@ -19,6 +19,10 @@ import {
   PersistenceAdapter, SingleFileAdapter, DirectoryAdapter,
   detectStorageMode, StorageModeSetting, migrateSingleToDirectory
 } from './storage';
+import { AgentBridge } from './agent/bridge';
+import { agentSendOptions } from './agent/http';
+import { registerAgentTools } from './agent/lmTools';
+import { AgentReviewPanel } from './agent/reviewPanel';
 
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   // License state is declared first so the storage resolver can gate directory mode.
@@ -102,6 +106,34 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       webviewOptions: { retainContextWhenHidden: true }
     })
   );
+
+  const reviewPanel = new AgentReviewPanel(ctx);
+  const bridge: AgentBridge = new AgentBridge({
+    store,
+    secretGet,
+    activeEnvironmentId: () => store.activeEnvironmentId,
+    selectedCollectionId: () => ctx.workspaceState.get<string>('puffin.lastCollectionId') ?? null,
+    resolveVars: async (col) => varEngine().resolve(col?.envIds ?? null),
+    send: async (req, opts) => sendRequest(req, agentSendOptions({
+      timeoutMs: cfg().timeoutMs,
+      cookieJar,
+      varEngine: varEngine(),
+      vars: opts.vars,
+      signal: opts.signal
+    })),
+    openReview: (draftId) => { reviewPanel.show(bridge, draftId); }
+  });
+  ctx.subscriptions.push(registerAgentTools(bridge));
+  ctx.subscriptions.push(store.onDidChange(() => { void reviewPanel.refresh(); }));
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.showAgentReview', async () => {
+    const id = bridge.latestDraftId();
+    const revision = id ? bridge.revisionOf(id) : undefined;
+    if (!id || revision === undefined) {
+      void vscode.window.showInformationMessage('No staged Puffin draft.');
+      return;
+    }
+    await bridge.reviewDraft(id, revision);
+  }));
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90);
   status.command = 'puffin.setActiveEnvironment';
@@ -382,6 +414,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   async function openRequestEditor(requestId: string): Promise<void> {
     const found = store.findRequest(requestId);
     if (!found) return;
+    await ctx.workspaceState.update('puffin.lastCollectionId', found.col.id);
     const envName = activeEnvName();
     await panels.show(found.req, {
       onSave: r => store.updateRequest(r),

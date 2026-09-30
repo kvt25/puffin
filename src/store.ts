@@ -167,6 +167,79 @@ export class Store {
     await this.persist({ kind: 'collection', collectionId: found.col.id });
   }
 
+  /**
+   * Insert or replace the given requests in one persist.
+   * No deletes. Fails without writing when `expectedRevision` is stale or a target id is missing.
+   */
+  async applyAgentRequests(
+    collectionId: string,
+    expectedRevision: string,
+    writes: { existingId?: string; request: TLRequest }[],
+    revisionOf: (col: TLCollection) => string
+  ): Promise<
+    | { ok: true; revision: string }
+    | { ok: false; reason: 'missing-collection' | 'conflict' | 'missing-request'; currentRevision?: string; requestId?: string }
+  > {
+    const col = this.findCollection(collectionId);
+    if (!col) return { ok: false, reason: 'missing-collection' };
+    const currentRevision = revisionOf(col);
+    if (currentRevision !== expectedRevision) {
+      return { ok: false, reason: 'conflict', currentRevision };
+    }
+
+    const updates: { parent: TLFolder; index: number; request: TLRequest }[] = [];
+    const appends: TLRequest[] = [];
+    for (const write of writes) {
+      if (write.existingId) {
+        const loc = this.locate(write.existingId);
+        const node = loc ? loc.parent.children[loc.index] : undefined;
+        if (!loc || loc.col.id !== col.id || !node || isFolder(node)) {
+          return { ok: false, reason: 'missing-request', requestId: write.existingId, currentRevision };
+        }
+        updates.push({ parent: loc.parent, index: loc.index, request: write.request });
+      } else {
+        appends.push(write.request);
+      }
+    }
+
+    const t = Date.now();
+    for (const update of updates) {
+      const prev = update.parent.children[update.index] as TLRequest;
+      const next: TLRequest = {
+        ...prev,
+        ...update.request,
+        id: prev.id,
+        createdAt: prev.createdAt,
+        updatedAt: t,
+        kind: 'request',
+        protocol: 'http'
+      };
+      // Agent runs and applies do not inherit scripts or non-HTTP config.
+      delete next.scripts;
+      delete next.ws;
+      delete next.sse;
+      delete next.grpc;
+      update.parent.children[update.index] = next;
+    }
+    for (const req of appends) {
+      const created: TLRequest = {
+        ...req,
+        createdAt: t,
+        updatedAt: t,
+        kind: 'request',
+        protocol: 'http'
+      };
+      delete created.scripts;
+      delete created.ws;
+      delete created.sse;
+      delete created.grpc;
+      col.root.children.push(created);
+    }
+    col.updatedAt = t;
+    await this.persist({ kind: 'collection', collectionId: col.id });
+    return { ok: true, revision: revisionOf(col) };
+  }
+
   async updateRequest(req: TLRequest): Promise<void> {
     const loc = this.locate(req.id);
     if (!loc) return;
