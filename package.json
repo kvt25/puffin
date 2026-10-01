@@ -4,9 +4,34 @@
   "description": "Lightweight REST client for VS Code — free unlimited HTTP collections, envs, scripts and runner. Pro: WebSocket/SSE/gRPC, CLI/CI, Git-native sync, data-driven runs, OpenAPI, BYOK AI.",
   "version": "1.0.0",
   "publisher": "kienvo",
-  "private": true,
+  "private": false,
   "pricing": "Trial",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kvt25/puffin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kvt25/puffin/issues"
+  },
+  "homepage": "https://github.com/kvt25/puffin#readme",
+  "keywords": [
+    "rest",
+    "http",
+    "api",
+    "client",
+    "postman",
+    "curl",
+    "openapi",
+    "websocket",
+    "grpc",
+    "sse",
+    "graphql"
+  ],
+  "galleryBanner": {
+    "color": "#043A46",
+    "theme": "dark"
+  },
   "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.95.0"
