@@ -18,7 +18,7 @@ Reload VS Code and look for the puffin icon in the Activity Bar.
 
 ## Free vs Pro
 
-**Free forever** (commercial use OK): everything below except the Pro list — unlimited collections, folders, requests, environments, secrets, all HTTP auth, scripts, runner, Postman/cURL import/export, history.
+**Free forever** (commercial use OK): everything below except the Pro list — unlimited collections, folders, requests, environments, secrets, all HTTP auth, scripts, runner, cURL import, Postman export, history.
 
 **Solo Pro** ($59 lifetime launch, or $6/mo): 30-day trial included, then activate with a license key (`Puffin: Activate Pro License`).
 
@@ -81,8 +81,12 @@ Your data never leaves the machine except license validation and your own AI pro
 yarn cli run --collection "My API" --env staging --junit report.xml \
   --license-key "$PUFFIN_LICENSE"
 
-# Data-driven + multi-file storage
-puffin run --collection "My API" --data rows.csv --data-dir ./tl-data \
+# Data-driven run against the default collection file
+puffin run --collection "My API" --data rows.csv --data-file ./puffin-data.json \
+  --junit junit.xml --json report.json
+
+# Git-native multi-file storage
+puffin run --collection "My API" --data-dir ./puffin-data \
   --junit junit.xml --json report.json
 ```
 
@@ -100,7 +104,6 @@ Exit code is 1 when any assertion fails or any request errors. Secrets for CLI c
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor)
-- **Import Postman** collections v2.0/2.1 + environment files: folders, headers, bodies, scripts, collection-level auth and variables all mapped
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
 - **Copy as cURL** and **Generate client code** (cURL, Node axios/fetch, Python requests, Go, Java 11, C#, PHP)

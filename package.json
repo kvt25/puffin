@@ -174,16 +174,6 @@
         "category": "Puffin"
       },
       {
-        "command": "puffin.importPostman",
-        "title": "Import Postman Collection / Environment",
-        "category": "Puffin"
-      },
-      {
-        "command": "puffin.importThunderClient",
-        "title": "Import from Thunder Client",
-        "category": "Puffin"
-      },
-      {
         "command": "puffin.generateCode",
         "title": "Generate Client Code for Request",
         "category": "Puffin"
@@ -373,16 +363,6 @@
           "group": "2_import@1"
         },
         {
-          "command": "puffin.importPostman",
-          "when": "view == puffin.sidebar",
-          "group": "2_import@2"
-        },
-        {
-          "command": "puffin.importThunderClient",
-          "when": "view == puffin.sidebar",
-          "group": "2_import@3"
-        },
-        {
           "command": "puffin.clearHistory",
           "when": "view == puffin.sidebar",
           "group": "3_history@1"
@@ -548,7 +528,6 @@
     "hawk": "^9.0.1",
     "http-proxy-agent": "^7.0.1",
     "https-proxy-agent": "^7.0.1",
-    "postman-collection": "^4.4.0",
     "socks-proxy-agent": "^8.0.3",
     "ws": "^8.21.3",
     "yaml": "^2.9.0"

@@ -4,8 +4,7 @@ import { Store } from './store';
 import { VarEngine } from './vars';
 import { CookieJar, SendOptions, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, sendRequest } from './sender';
 import { parseCurl, requestToCurl } from './curl';
-import { importPostman, exportToPostmanV21 } from './postman-import';
-import { importThunderClientFromDisk } from './thunder-client-import';
+import { exportToPostmanV21 } from './postman-import';
 import { CollectionRunner, RunnerRunReport } from './runner';
 import { RequestPanelManager } from './requestPanel';
 import { EnvironmentPanelManager } from './envPanel';
@@ -17,7 +16,7 @@ import { TLRequest, TLCollection, TLFolder, TLEnvironment, HistoryEntry, isFolde
 import { LicenseState, activateLicense, deactivateLicense, isProState, loadLicenseState, requirePro } from './license';
 import {
   PersistenceAdapter, SingleFileAdapter, DirectoryAdapter,
-  detectStorageMode, StorageModeSetting, migrateSingleToDirectory
+  detectStorageMode, StorageModeSetting, migrateSingleToDirectory, DEFAULT_DATA_FILENAME
 } from './storage';
 import { AgentBridge } from './agent/bridge';
 import { agentSendOptions } from './agent/http';
@@ -43,24 +42,6 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }));
   await store.load();
-
-  async function importThunderClient(replaceExisting: boolean): Promise<number> {
-    const result = importThunderClientFromDisk();
-    if (!result.summary.requests && !result.summary.environments) return 0;
-    if (replaceExisting) {
-      const stale = store.collections.filter(c => c.name === 'Thunder Client' || c.name.startsWith('Thunder Client '));
-      for (const c of stale) await store.deleteCollection(c.id);
-    }
-    await store.insertImported(result.collections, result.environments);
-    return result.summary.requests;
-  }
-
-  if (!store.collections.some(c => c.name === 'Thunder Client')) {
-    const n = await importThunderClient(false);
-    if (n > 0) {
-      void vscode.window.showInformationMessage(`Imported ${n} request(s) from Thunder Client.`);
-    }
-  }
 
   const cookieJar = new CookieJar({
     get: (k) => Promise.resolve(ctx.secrets.get(k)),
@@ -741,49 +722,6 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }
 
-  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importPostman', async () => {
-    const uris = await vscode.window.showOpenDialog({
-      canSelectMany: true, title: 'Select Postman collection/environment JSON files',
-      filters: { JSON: ['json'] }
-    });
-    if (!uris?.length) return;
-    const contents: string[] = [];
-    for (const u of uris) {
-      try { contents.push(Buffer.from(await vscode.workspace.fs.readFile(u)).toString('utf8')); }
-      catch (e: any) { vscode.window.showErrorMessage(`Could not read ${u.fsPath}: ${e.message}`); }
-    }
-    // heuristic split: collections carry info.schema; environments do not
-    const cols = contents.filter(t => /"schema"\s*:/.test(t) || /"item"\s*:/.test(t));
-    const envs = contents.filter(t => !(/"schema"\s*:/.test(t) && /"item"\s*:/.test(t)) && /"values"\s*:/.test(t));
-    const result = importPostman(cols, envs);
-    await store.insertImported(result.collections, result.environments);
-    const notes = result.summary.notes.length ? `\n${result.summary.notes.join('\n')}` : '';
-    vscode.window.showInformationMessage(
-      `Imported: ${result.summary.collections} collection(s), ${result.summary.folders} folder(s), ${result.summary.requests} request(s), ${result.summary.environments} environment(s).${notes}`
-    );
-  }));
-
-  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importThunderClient', async () => {
-    const existing = store.collections.filter(c => c.name === 'Thunder Client' || c.name.startsWith('Thunder Client '));
-    let replace = false;
-    if (existing.length) {
-      const pick = await vscode.window.showWarningMessage(
-        `Replace ${existing.length} existing Thunder Client collection(s)?`,
-        { modal: true },
-        'Replace',
-        'Keep both'
-      );
-      if (!pick) return;
-      replace = pick === 'Replace';
-    }
-    const n = await importThunderClient(replace);
-    if (n === 0) {
-      vscode.window.showWarningMessage('No Thunder Client requests found on this machine.');
-      return;
-    }
-    vscode.window.showInformationMessage(`Imported ${n} request(s) from Thunder Client.`);
-  }));
-
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importOpenApi', async () => {
     if (!await requirePro(ctx, getLicenseState, 'OpenAPI import')) return;
     const uris = await vscode.window.showOpenDialog({
@@ -1174,7 +1112,7 @@ function defaultSingleFilePath(ctx: vscode.ExtensionContext): string {
   const dir = ws
     ? path.join(ctx.storageUri?.fsPath || ctx.globalStorageUri.fsPath, ws.uri.fsPath.replace(/[\/:]/g, '_'))
     : ctx.globalStorageUri.fsPath;
-  return path.join(dir, 'puffin-data.json');
+  return path.join(dir, DEFAULT_DATA_FILENAME);
 }
 
 function resolveStorageAdapter(
