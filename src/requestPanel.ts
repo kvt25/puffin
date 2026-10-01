@@ -334,7 +334,7 @@ ${UI_CSS}
   select.method { width:auto; flex:0 0 auto; font-weight:600; text-transform:uppercase; }
   .action-bar {
     display:flex; align-items:center; gap:2px; flex:0 0 auto; min-width:0; flex-wrap:nowrap;
-    margin:0; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill);
+    margin:0 0 0 auto; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill);
     width:fit-content; max-width:100%; overflow-x:auto;
   }
   .action-bar:not(:has(button)) { display:none; }
@@ -345,7 +345,7 @@ ${UI_CSS}
   .action-bar .action-btn:hover:not(:disabled) { opacity:1; }
   .action-bar .action-btn:disabled { opacity:.38; }
   .req-tools {
-    display:flex; align-items:center; gap:8px; margin-top:8px; flex-shrink:0; min-width:0;
+    display:flex; align-items:center; gap:8px; margin-top:0; flex-shrink:0; min-width:0;
   }
   .tabs {
     display:flex; gap:2px; margin-top:0; flex:0 1 auto; min-width:0; flex-wrap:nowrap;
@@ -519,10 +519,6 @@ ${UI_CSS}
 <div class="workspace" id="workspace" data-layout="${layout}">
 <div class="req-pane" id="req-pane">
 
-<div class="action-bar" role="toolbar" aria-label="Request actions">
-  <button type="button" id="curlBtn" class="ghost action-btn" title="Copy this request as a cURL command (variables resolved)">cURL</button>
-</div>
-
 <div class="req-tools">
 <div class="tabs">
   <button type="button" class="tab active" data-pane="query">Query <span class="tab-count" id="count-query"></span></button>
@@ -531,6 +527,9 @@ ${UI_CSS}
   <button type="button" class="tab" data-pane="protocol">Protocol</button>
   <button type="button" class="tab" data-pane="auth">Auth</button>
   <button type="button" class="tab" data-pane="scripts">Scripts</button>
+</div>
+<div class="action-bar" role="toolbar" aria-label="Request actions">
+  <button type="button" id="curlBtn" class="ghost action-btn" title="Copy this request as a cURL command (variables resolved)">cURL</button>
 </div>
 </div>
 
