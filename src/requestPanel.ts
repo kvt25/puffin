@@ -228,7 +228,13 @@ ${UI_CSS}
   .workspace { flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; margin-top:10px; }
   .workspace[data-layout="bottom"] { flex-direction:column; }
   .workspace[data-layout="right"] { flex-direction:row; }
-  .req-pane, .resp-pane { flex:1 1 50%; overflow:hidden; display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .req-pane, .resp-pane {
+    flex:1 1 50%; overflow:hidden; display:flex; flex-direction:column; min-width:0; min-height:0;
+    background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background, var(--tl-fill)));
+    border: 1px solid var(--tl-border);
+    border-radius: var(--tl-radius);
+    padding: 10px 12px;
+  }
   .workspace[data-layout="bottom"] .req-pane, .workspace[data-layout="bottom"] .resp-pane { min-height:80px; }
   .workspace[data-layout="right"] .req-pane, .workspace[data-layout="right"] .resp-pane { min-width:180px; }
   .splitter { flex:0 0 8px; position:relative; background:transparent; touch-action:none; }
@@ -326,8 +332,20 @@ ${UI_CSS}
     color:transparent; -webkit-text-fill-color:transparent;
   }
   select.method { width:auto; flex:0 0 auto; font-weight:600; text-transform:uppercase; }
+  .action-bar {
+    display:flex; align-items:center; gap:2px; flex:0 0 auto; min-width:0; flex-wrap:nowrap;
+    margin:0 0 0 auto; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill);
+    width:fit-content; max-width:100%; overflow-x:auto;
+  }
+  .action-bar:not(:has(button)) { display:none; }
+  .action-bar .action-btn {
+    padding:6px 12px; opacity:.72; font-size:12.5px; border-radius:var(--tl-pill);
+    letter-spacing:-0.01em; flex-shrink:0;
+  }
+  .action-bar .action-btn:hover:not(:disabled) { opacity:1; }
+  .action-bar .action-btn:disabled { opacity:.38; }
   .req-tools {
-    display:flex; align-items:center; gap:8px; margin-top:12px; flex-shrink:0; min-width:0;
+    display:flex; align-items:center; gap:8px; margin-top:0; flex-shrink:0; min-width:0;
   }
   .tabs {
     display:flex; gap:2px; margin-top:0; flex:0 1 auto; min-width:0; flex-wrap:nowrap;
@@ -335,8 +353,6 @@ ${UI_CSS}
     width: fit-content; max-width: 100%; overflow-x: auto;
     position: relative; z-index: 2;
   }
-  #curlBtn { margin-left:auto; padding:6px 10px; opacity:.72; font-size:12px; flex-shrink:0; }
-  #curlBtn:hover { opacity:1; }
   .tab { padding:6px 12px; opacity:.5; font-size:12.5px; border-radius: var(--tl-pill); letter-spacing: -0.01em; cursor:pointer; }
   .tab:hover { opacity:.85; background: transparent; }
   .tab.active {
@@ -415,7 +431,7 @@ ${UI_CSS}
   #resp-meta { display:flex; gap:12px; align-items:center; flex-wrap:wrap; flex-shrink:0; padding: 0 0 8px; }
   .spin { display:inline-block; animation: spin 1s linear infinite; margin-right: 6px; }
   @keyframes spin { from { transform: rotate(0deg);} to { transform: rotate(360deg);} }
-  .subtabs { display:flex; gap:2px; margin:4px 0 8px; flex-shrink:0; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill); width:fit-content; }
+  .subtabs { display:flex; gap:2px; margin:4px 0 8px; flex-shrink:0; padding:3px; background:var(--tl-fill); border-radius:var(--tl-pill); width:fit-content; max-width:100%; overflow-x:auto; }
   .subtab { font-size:12px; padding:4px 10px; border-radius:var(--tl-pill); opacity:.5; }
   .subtab:hover { opacity:.85; background: transparent; }
   .subtab.active {
@@ -424,8 +440,21 @@ ${UI_CSS}
     box-shadow: 0 1px 2px rgba(0,0,0,.12);
   }
   .subtab.active:hover { opacity:1; background: var(--vscode-input-background, var(--tl-bg)); }
-  .resp-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0; margin:4px 0 8px; }
-  .resp-tools .subtabs { margin:0; }
+  .resp-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0; margin:4px 0 8px; min-width:0; }
+  .resp-tools .subtabs { margin:0; min-width:0; }
+  .resp-error { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; gap:10px; }
+  .resp-error-msg {
+    flex-shrink:0; font-size:13px; letter-spacing:-0.015em;
+    color: var(--vscode-errorForeground, var(--vscode-testing-iconFailed, #f85149));
+  }
+  .sent-block { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+  .sent-head {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    flex-shrink:0; margin-bottom:6px; font-size:12.5px; font-weight:550;
+    letter-spacing:-0.02em; opacity:.72;
+  }
+  #sent-copy { font-size:12px; padding:4px 10px; opacity:.72; flex-shrink:0; }
+  #sent-copy:hover { opacity:1; }
   #resp-copy { font-size:12px; padding:4px 10px; opacity:.72; flex-shrink:0; }
   #resp-copy:hover:not(:disabled) { opacity:1; }
   #resp-copy.copied { opacity:1; color: var(--vscode-testing-iconPassed, #3fb950); }
@@ -499,7 +528,9 @@ ${UI_CSS}
   <button type="button" class="tab" data-pane="auth">Auth</button>
   <button type="button" class="tab" data-pane="scripts">Scripts</button>
 </div>
-<button id="curlBtn" class="ghost" title="Copy this request as a cURL command (variables resolved)">cURL</button>
+<div class="action-bar" role="toolbar" aria-label="Request actions">
+  <button type="button" id="curlBtn" class="ghost action-btn" title="Copy this request as a cURL command (variables resolved)">cURL</button>
+</div>
 </div>
 
 <div class="pane active" id="pane-query">
@@ -696,15 +727,26 @@ ${UI_CSS}
     <button class="ghost hidden" id="ai-tests" title="AI: generate tests for this response (Pro)">Gen tests</button>
   </div>
   <div id="resp-empty" class="muted empty-hint">Send a request to see a response</div>
+  <div id="resp-error" class="resp-error hidden">
+    <div id="resp-error-msg" class="resp-error-msg" role="alert"></div>
+    <div class="sent-block" id="sent-block">
+      <div class="sent-head">
+        <span>Sent request</span>
+        <button type="button" class="ghost" id="sent-copy" title="Copy the raw request log">Copy</button>
+      </div>
+      <pre class="body-view sent-log" id="rv-sent-error" aria-label="Raw request log"></pre>
+    </div>
+  </div>
   <div id="resp-loading" class="hidden muted empty-hint"><span class="spin">◌</span> Sending</div>
   <div id="resp-area" class="hidden">
     <div id="resp-meta"></div>
     <div class="resp-tools">
-      <div class="subtabs">
+      <div class="subtabs" role="tablist" aria-label="Response views">
         <button type="button" class="subtab active" data-rv="pretty">Pretty</button>
         <button type="button" class="subtab" data-rv="raw">Raw</button>
         <button type="button" class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
         <button type="button" class="subtab" data-rv="timeline">Timeline</button>
+        <button type="button" class="subtab" data-rv="request" title="Raw log of the request that was sent">Request</button>
       </div>
       <button type="button" class="ghost" id="resp-copy" title="Copy this response view. Triple-click the body to copy.">Copy</button>
     </div>
@@ -712,6 +754,7 @@ ${UI_CSS}
     <pre class="body-view hidden" id="rv-raw"></pre>
     <pre class="body-view hidden" id="rv-headers"></pre>
     <pre class="body-view hidden" id="rv-timeline"></pre>
+    <pre class="body-view hidden" id="rv-request" aria-label="Raw request log"></pre>
     <details><summary>Tests results</summary><div class="test-results" id="test-results"></div></details>
   </div>
 </div>
@@ -1093,11 +1136,12 @@ ${UI_CSS}
   // ---------- response rendering ----------
   function showSending() {
     $('resp-empty').classList.add('hidden');
+    $('resp-error').classList.add('hidden');
     $('resp-area').classList.add('hidden');
     $('resp-loading').classList.remove('hidden');
     resetCopyButton();
   }
-  const responseViewIds = ['rv-body', 'rv-raw', 'rv-headers', 'rv-timeline'];
+  const responseViewIds = ['rv-body', 'rv-raw', 'rv-headers', 'rv-timeline', 'rv-request'];
   function visibleResponseEl() {
     for (const id of responseViewIds) {
       const el = $(id);
@@ -1135,11 +1179,7 @@ ${UI_CSS}
     document.body.removeChild(ta);
     return ok;
   }
-  async function copyResponseContent() {
-    const el = visibleResponseEl();
-    const area = $('resp-area');
-    if (!el || !area || area.classList.contains('hidden')) return;
-    const text = el.textContent || '';
+  async function copyText(text) {
     let copied = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1149,6 +1189,13 @@ ${UI_CSS}
     } catch (e) { copied = false; }
     if (!copied) copied = copyWithTextarea(text);
     if (!copied) vscode.postMessage({ type: 'copy-text', text: text });
+    return copied;
+  }
+  async function copyResponseContent() {
+    const el = visibleResponseEl();
+    const area = $('resp-area');
+    if (!el || !area || area.classList.contains('hidden')) return;
+    await copyText(el.textContent || '');
     flashCopyButton();
   }
   function selectResponseContent() {
@@ -1242,6 +1289,15 @@ ${UI_CSS}
     return nativeExecCommand(commandId, showUI, value);
   };
   $('resp-copy').addEventListener('click', () => { void copyResponseContent(); });
+  $('sent-copy').addEventListener('click', () => {
+    const text = ($('rv-sent-error') && $('rv-sent-error').textContent) || '';
+    void copyText(text).then(() => {
+      const btn = $('sent-copy');
+      if (!btn) return;
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    });
+  });
   $('resp-pane').addEventListener('mousedown', function (e) {
     if (e.detail === 3 && e.button === 0) {
       const el = visibleResponseEl();
@@ -1508,19 +1564,41 @@ ${UI_CSS}
     }
   }
   bindCodeEditors();
+  function formatSentRequest(req) {
+    if (!req) return '';
+    const lines = [String(req.method || 'GET') + ' ' + String(req.url || '')];
+    const headers = req.headers || {};
+    const names = Object.keys(headers);
+    if (names.length) {
+      lines.push('');
+      for (let i = 0; i < names.length; i++) lines.push(names[i] + ': ' + String(headers[names[i]] ?? ''));
+    }
+    if (req.bodyText) {
+      lines.push('');
+      lines.push(String(req.bodyText));
+    }
+    return lines.join('\\n');
+  }
   function renderResponse(payload) {
     lastResponse = payload;
     syncAiButtons();
     resetCopyButton();
     $('resp-loading').classList.add('hidden');
+    const sentLog = formatSentRequest(payload && payload.request);
+    $('rv-request').textContent = sentLog;
+    $('rv-sent-error').textContent = sentLog;
     if (payload.error) {
-      $('resp-empty').classList.remove('hidden');
-      $('resp-empty').innerHTML = '<span style="color:#ef5350">✘ ' + esc(payload.error) + '</span>';
+      $('resp-empty').classList.add('hidden');
+      $('resp-area').classList.add('hidden');
+      $('resp-error').classList.remove('hidden');
+      $('resp-error-msg').textContent = payload.error;
+      $('sent-block').classList.toggle('hidden', !sentLog);
       $('resp-badge').textContent = '';
       return;
     }
     const r = payload.response;
     $('resp-empty').classList.add('hidden');
+    $('resp-error').classList.add('hidden');
     $('resp-area').classList.remove('hidden');
     const cls = r.status < 300 ? 'st-ok' : r.status < 400 ? 'st-warn' : 'st-err';
     $('resp-meta').innerHTML =
@@ -1555,8 +1633,9 @@ ${UI_CSS}
   document.querySelectorAll('.subtab').forEach(b => b.addEventListener('click', () => {
     document.querySelectorAll('.subtab').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
-    for (const id of ['rv-body','rv-raw','rv-headers','rv-timeline']) $(id).classList.add('hidden');
-    $({pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline'}[b.dataset.rv]).classList.remove('hidden');
+    for (const id of responseViewIds) $(id).classList.add('hidden');
+    const viewId = {pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline', request:'rv-request'}[b.dataset.rv];
+    if (viewId && $(viewId)) $(viewId).classList.remove('hidden');
   }));
 
   // ---------- messages ----------
