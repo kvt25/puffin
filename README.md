@@ -6,19 +6,29 @@ A fast, local-first REST client for VS Code. Free for commercial use, unlimited 
 
 ## Install
 
-```bash
-cd ~/personal/puffin
-yarn install
-yarn compile
-npx vsce package          # produces puffin-1.0.0.vsix
-code --install-extension puffin-1.0.0.vsix
+Install from the Extensions view: open Extensions (`Ctrl+Shift+X`, or `Cmd+Shift+X` on macOS), search for **Puffin**, and choose Install.
+
+Once the extension is published, you can also install it from Quick Open (`Ctrl+P` / `Cmd+P`):
+
+```
+ext install kienvo.puffin
 ```
 
-Reload VS Code and look for the puffin icon in the Activity Bar.
+The extension id is `kienvo.puffin`. Look for the puffin icon in the Activity Bar.
+
+## Screenshots
+
+Product screenshots are not in this release yet. Capture the real VS Code UI and add PNGs under [`media/screenshots/`](media/screenshots/README.md), then link them here:
+
+<!--
+![Collections sidebar](media/screenshots/sidebar.png)
+![Request editor](media/screenshots/request.png)
+![Agent draft review](media/screenshots/agent-review.png)
+-->
 
 ## Free vs Pro
 
-**Free forever** (commercial use OK): everything below except the Pro list — unlimited collections, folders, requests, environments, secrets, all HTTP auth, scripts, runner, cURL import, Postman export, history.
+**Free forever** (commercial use OK): everything below except the Pro list — unlimited collections, folders, requests, environments, secrets, all HTTP auth, scripts, runner, cURL import, Postman export, history, and the agent draft tools.
 
 **Solo Pro** ($59 lifetime launch, or $6/mo): 30-day trial included, then activate with a license key (`Puffin: Activate Pro License`).
 
@@ -29,7 +39,11 @@ Reload VS Code and look for the puffin icon in the Activity Bar.
 - **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0
 - **BYOK AI**: explain responses, generate `pm.test` assertions with your own key (OpenAI-compatible or Anthropic)
 
-Your data never leaves the machine except license validation and your own AI provider calls. No account, no telemetry.
+## Privacy
+
+Collections, environments, history, and secrets stay on your machine. Secret variables use VS Code SecretStorage and are not written to the data file. Puffin does not send telemetry and does not require an account.
+
+The only calls Puffin makes off the machine are license validation, when you activate Pro, and AI requests you start with your own key. Agent tools return capabilities, collection revisions, and redacted run results. They do not return secret values, history, or request bodies.
 
 ## Features
 
@@ -50,6 +64,7 @@ Your data never leaves the machine except license validation and your own AI pro
 
 ### Environments
 - Multiple environments with toggleable variables, `{{variable}}` substitution everywhere (URL, headers, body, params)
+- Variable names are shared across environments; each environment stores its own values
 - **Secret variables** stored in VS Code encrypted SecretStorage — never written to the data file
 - Active environment switcher in the status bar; per-collection linked environments take precedence
 - Dynamic variables: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`
@@ -74,6 +89,9 @@ Your data never leaves the machine except license validation and your own AI pro
 - HTML report: per-request status/time/size, assertion results, script logs, response bodies
 - Pro: **data-driven runs** — pick a CSV/JSON file, one iteration per row
 
+### Agent drafts
+Language-model tools in the editor can read Puffin capabilities and local context, stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). Staging does not save the collection or send the request. You edit the draft, then choose Apply and Run. The agent can then read review status and a redacted run result.
+
 ### CLI / CI (Pro)
 
 ```bash
@@ -93,7 +111,7 @@ puffin run --collection "My API" --data-dir ./puffin-data \
 GitHub Action example:
 
 ```yaml
-- run: yarn add -D puffin # or: npm i -g your published CLI package
+- run: yarn add -D puffin # or install the published package globally
 - run: puffin run --collection "My API" --env staging --junit junit.xml
   env:
     PUFFIN_LICENSE: ${{ secrets.PUFFIN_LICENSE }}
@@ -116,7 +134,7 @@ Exit code is 1 when any assertion fails or any request errors. Secrets for CLI c
 - HTTP/SOCKS proxy support via `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`
 - Configurable timeout, redirects on/off
 - Request window layout: response below or to the right (`puffin.responseLayout`)
-- Keybindings: `⌘⌥R` send request, `⌘⌥T` focus sidebar
+- Keybindings: `Ctrl+Shift+R` (`Cmd+Shift+R` on macOS) new request, `Ctrl+Alt+T` (`Cmd+Alt+T` on macOS) focus the Puffin sidebar. Send from the request editor or the sidebar play button.
 
 ## Selling Pro (license server setup)
 
@@ -130,13 +148,20 @@ npx wrangler deploy
 
 Then set `puffin.licenseWorkerUrl` to the worker URL. Local dev without LemonSqueezy: leave it empty and activate with a `PF-TEST-*` key (offline, 7-day grace on cached Pro).
 
+The worker is deployed on its own. It is not included in the extension package.
+
 ## Development
 
 ```bash
+yarn install
 yarn compile          # type-check + emit out/
-node src/test/runTests.js   # functional tests incl. live HTTP/WS/SSE smoke tests
+yarn test             # functional tests, including live HTTP/WS/SSE smoke tests
 yarn watch
+yarn package          # produces puffin-1.0.0.vsix
+code --install-extension puffin-1.0.0.vsix --force
 ```
+
+`yarn reinstall` compiles, packages, and force-installs the VSIX into a local VS Code. Editing `src/` does nothing in a normal window until that install; Reload Window is not enough.
 
 ## Notes
 
