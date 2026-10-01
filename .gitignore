@@ -4,3 +4,4 @@ out/
 .DS_Store
 .vscode-test/
 .cursor/hook-logs/
+package-lock.json
