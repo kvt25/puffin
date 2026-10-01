@@ -7,3 +7,12 @@ tsconfig.json
 *.vsix
 .DS_Store
 out/test/**
+.cursor/**
+worker/**
+scripts/**
+yarn.lock
+package-lock.json
+**/*.log
+.github/**
+media/icon-1024.png
+media/screenshots/**
