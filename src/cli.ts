@@ -6,7 +6,7 @@
 //   puffin run --collection <name|id> [--env <name|id>]
 //     [--data rows.csv|rows.json] [--iterations N] [--delay ms]
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
-//     [--data-file ./puffin-data.json|--data-dir ./tl-data]
+//     [--data-file ./puffin-data.json|--data-dir ./puffin-data]
 //     [--junit report.xml] [--json report.json]
 //     [--license-key TL-...]  (or PUFFIN_LICENSE env)
 // Env:
@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Store } from './store';
-import { SingleFileAdapter, DirectoryAdapter, PersistenceAdapter } from './storage';
+import { SingleFileAdapter, DirectoryAdapter, PersistenceAdapter, DEFAULT_DATA_FILENAME } from './storage';
 import { VarEngine } from './vars';
 import { CookieJar, KeyValueStore } from './sender';
 import { CollectionRunner } from './runner';
@@ -75,7 +75,7 @@ Options:
   --timeout <ms>           Request timeout (default 30000)
   --no-follow-redirects    Disable redirect following
   --no-cookies             Disable cookie jar
-  --data-file <path>       Single-file data path (or PUFFIN_DATA)
+  --data-file <path>       Single-file data path (default ./puffin-data.json, or PUFFIN_DATA)
   --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
   --json <path>            Write JSON report
@@ -136,7 +136,7 @@ async function main(): Promise<number> {
   await checkLicense(licenseKey, workerUrl);
 
   const dataDir = argValue(argv, ['--data-dir']) || process.env.PUFFIN_DATA_DIR || '';
-  const dataFilePath = argValue(argv, ['--data-file']) || process.env.PUFFIN_DATA || './puffin-data.json';
+  const dataFilePath = argValue(argv, ['--data-file']) || process.env.PUFFIN_DATA || `./${DEFAULT_DATA_FILENAME}`;
   const adapter: PersistenceAdapter = dataDir
     ? new DirectoryAdapter(() => path.resolve(dataDir))
     : new SingleFileAdapter(() => path.resolve(dataFilePath));

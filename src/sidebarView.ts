@@ -603,8 +603,6 @@ ${UI_CSS}
       { label: 'New Folder', command: 'puffin.newFolder' },
       { sep: true },
       { label: 'Import cURL', command: 'puffin.importCurl' },
-      { label: 'Import Postman', command: 'puffin.importPostman' },
-      { label: 'Import Thunder Client', command: 'puffin.importThunderClient' },
       { label: 'Import OpenAPI (Pro)', command: 'puffin.importOpenApi' }
     ]);
   });
@@ -618,8 +616,6 @@ ${UI_CSS}
         : [
           { label: 'New Collection', command: 'puffin.newCollection' },
           { label: 'Import cURL', command: 'puffin.importCurl' },
-          { label: 'Import Postman', command: 'puffin.importPostman' },
-          { label: 'Import Thunder Client', command: 'puffin.importThunderClient' },
           { label: 'Import OpenAPI (Pro)', command: 'puffin.importOpenApi' }
         ];
     showDrop(e.currentTarget, items);

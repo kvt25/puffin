@@ -15,6 +15,9 @@ export interface PersistedData {
 
 export const EMPTY_DATA: PersistedData = { version: 1, collections: [], environments: [], history: [] };
 
+/** Default single-file name when no custom path is set. Existing custom paths are left alone. */
+export const DEFAULT_DATA_FILENAME = 'puffin-data.json';
+
 export type PersistHint =
   | { kind: 'all' }
   | { kind: 'collection'; collectionId: string }

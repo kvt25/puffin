@@ -7,7 +7,7 @@ const http = require('http');
 const { parseCurl, requestToCurl } = require('../../out/curl');
 const { VarEngine } = require('../../out/vars');
 const { generateCode } = require('../../out/codegen');
-const { importPostman, exportToPostmanV21 } = require('../../out/postman-import');
+const { exportToPostmanV21 } = require('../../out/postman-import');
 const { runScripts } = require('../../out/sandbox');
 const { sendRequest } = require('../../out/sender');
 const {
@@ -201,137 +201,50 @@ async function main() {
     assert.ok(procBlocked);
   });
 
-  console.log('\n== postman import/export ==');
-  await test('imports collection v2.1 with folder, request, auth, scripts, env', () => {
-    const doc = {
-      info: { name: 'Demo API', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
-      item: [
-        {
-          name: 'Users',
-          item: [
+  console.log('\n== postman export ==');
+  await test('exports a native collection as Postman v2.1', () => {
+    const col = {
+      id: 'c1',
+      name: 'Demo API',
+      description: '',
+      root: {
+        id: 'root', kind: 'folder', name: '__root__',
+        children: [{
+          id: 'f1', kind: 'folder', name: 'Users',
+          children: [
             {
-              name: 'Get user',
-              event: [{ listen: 'test', script: { exec: ["pm.test('ok', ()=>pm.response.to.have.status(200));"] } }],
-              request: {
-                method: 'GET',
-                header: [{ key: 'Accept', value: 'application/json' }],
-                url: { raw: '{{base}}/users/{{userId}}', host: ['{{base}}'], path: ['users', '{{userId}}'] }
-              }
+              id: 'r1', name: 'Get user', method: 'GET', url: '{{base}}/users/{{userId}}',
+              headers: [{ key: 'Accept', value: 'application/json' }],
+              scripts: { test: [{ code: "pm.test('ok', () => pm.response.to.have.status(200));" }] },
+              createdAt: 0, updatedAt: 0
             },
             {
-              name: 'Create user',
-              request: {
-                method: 'POST',
-                header: [{ key: 'Content-Type', value: 'application/json' }],
-                body: { mode: 'raw', options: { raw: { language: 'json' } }, raw: '{"n":1}' },
-                url: '{{base}}/users'
-              }
+              id: 'r2', name: 'Create user', method: 'POST', url: '{{base}}/users',
+              headers: [{ key: 'Content-Type', value: 'application/json' }],
+              body: { mode: 'json', text: '{"n":1}' },
+              createdAt: 0, updatedAt: 0
             }
           ]
-        }
-      ],
-      auth: { type: 'bearer', bearer: [{ key: 'token', value: 'tkn_9', type: 'string' }] },
-      variable: [{ key: 'base', value: 'https://demo.io' }]
+        }]
+      },
+      envIds: ['e1'],
+      createdAt: 0, updatedAt: 0
     };
-    const { collections, environments, summary } = importPostman([JSON.stringify(doc)], []);
-    assert.strictEqual(summary.collections, 1);
-    assert.strictEqual(summary.folders, 1);
-    assert.strictEqual(summary.requests, 2);
-    assert.strictEqual(environments.length, 1, 'collection variables become an environment');
-    assert.strictEqual(environments[0].variables[0].key, 'base');
-    const col = collections[0];
-    assert.strictEqual(col.name, 'Demo API');
-    const folder = col.root.children[0];
-    assert.strictEqual(folder.children.length, 2);
-    const getReq = folder.children[0];
-    assert.strictEqual(getReq.method, 'GET');
-    assert.ok(getReq.scripts && getReq.scripts.test.length === 1);
-    const postReq = folder.children[1];
-    assert.strictEqual(postReq.body.mode, 'json');
-    // collection-level bearer auth applied to requests without own auth
-    assert.strictEqual(postReq.auth.type, 'bearer');
-    assert.strictEqual(postReq.auth.bearer.token, 'tkn_9');
-    // round-trip export
+    const environments = [{
+      id: 'e1', name: 'vars',
+      variables: [{ key: 'base', value: 'https://demo.io', enabled: true }],
+      secretVariables: [], createdAt: 0, updatedAt: 0
+    }];
     const exported = JSON.parse(exportToPostmanV21(col, environments));
     assert.strictEqual(exported.info.name, 'Demo API');
+    assert.strictEqual(exported.info.schema, 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json');
+    assert.strictEqual(exported.item[0].name, 'Users');
     assert.strictEqual(exported.item[0].item.length, 2);
+    assert.strictEqual(exported.item[0].item[0].request.method, 'GET');
+    assert.strictEqual(exported.item[0].item[0].event[0].listen, 'test');
     assert.strictEqual(exported.item[0].item[1].request.body.raw, '{"n":1}');
-  });
-  await test('imports standalone environment file', () => {
-    const envDoc = { name: 'staging', values: [{ key: 'host', value: 'stg.io', enabled: true }, { key: 'password', value: 'pw', enabled: true }] };
-    const { environments, summary } = importPostman([], [JSON.stringify(envDoc)]);
-    assert.strictEqual(summary.environments, 1);
-    assert.strictEqual(environments[0].name, 'staging');
-    assert.strictEqual(environments[0].variables.length, 2);
-  });
-
-  console.log('\n== Thunder Client import ==');
-  await test('maps activity requests, drops TC user-agent, substitutes path params', () => {
-    const { importThunderClientJson } = require('../../out/thunder-client-import');
-    const activity = [
-      {
-        name: 'login',
-        url: 'http://localhost:8082/tokens/email/login',
-        method: 'POST',
-        headers: [
-          { name: 'x-tenant', value: 'tto' },
-          { name: 'User-Agent', value: 'Thunder Client (https://www.thunderclient.com)', isDisabled: true }
-        ],
-        body: { type: 'json', raw: ['{', '  "email": "a@b.com"', '}'] },
-        auth: { type: 'basic', basic: { username: 'user', password: 'secret' } }
-      },
-      {
-        name: 'holders',
-        url: 'http://localhost:8082/operations/{operationId}/holders/{minorClientId}',
-        method: 'POST',
-        params: [
-          { name: 'operationId', value: 'op-1', isPath: true },
-          { name: 'minorClientId', value: '18683', isPath: true },
-          { name: 'debug', value: '1' }
-        ],
-        auth: { type: 'bearer', bearer: 'tok_abc' }
-      }
-    ];
-    const { collections, summary } = importThunderClientJson(activity, 'Thunder Client');
-    assert.strictEqual(summary.collections, 1);
-    assert.strictEqual(summary.requests, 2);
-    const col = collections[0];
-    assert.strictEqual(col.name, 'Thunder Client');
-    const login = col.root.children[0];
-    assert.strictEqual(login.method, 'POST');
-    assert.strictEqual(login.body.mode, 'json');
-    assert.ok(login.body.text.includes('a@b.com'));
-    assert.strictEqual(login.auth.type, 'basic');
-    assert.strictEqual(login.auth.basic.username, 'user');
-    assert.ok(!login.headers.some(h => /user-agent/i.test(h.key)));
-    assert.strictEqual(login.headers[0].key, 'x-tenant');
-    const holders = col.root.children[1];
-    assert.strictEqual(holders.url, 'http://localhost:8082/operations/op-1/holders/18683');
-    assert.strictEqual(holders.queryParams[0].key, 'debug');
-    assert.strictEqual(holders.auth.type, 'bearer');
-    assert.strictEqual(holders.auth.bearer.token, 'tok_abc');
-  });
-  await test('maps collection folders and environment vars', () => {
-    const { importThunderClientJson } = require('../../out/thunder-client-import');
-    const doc = {
-      collectionName: 'Onboarding',
-      folders: [{ _id: 'f1', name: 'Internal' }],
-      requests: [
-        { _id: 'r1', containerId: 'f1', name: 'ping', method: 'GET', url: 'http://localhost:8081/health' }
-      ]
-    };
-    const { collections, summary } = importThunderClientJson(doc, 'fallback');
-    assert.strictEqual(summary.folders, 1);
-    assert.strictEqual(summary.requests, 1);
-    assert.strictEqual(collections[0].name, 'Onboarding');
-    const folder = collections[0].root.children[0];
-    assert.strictEqual(folder.kind, 'folder');
-    assert.strictEqual(folder.name, 'Internal');
-    assert.strictEqual(folder.children[0].name, 'ping');
-
-    const env = importThunderClientJson({ name: 'dev', data: [{ name: 'tenant', value: 'tto' }] }, 'x');
-    assert.strictEqual(env.summary.environments, 1);
-    assert.strictEqual(env.environments[0].variables[0].key, 'tenant');
+    assert.strictEqual(exported.variable[0].key, 'base');
+    assert.strictEqual(exported.variable[0].value, 'https://demo.io');
   });
 
   console.log('\n== collection order ==');
@@ -553,9 +466,11 @@ async function main() {
     assert.strictEqual(reloaded.collections[0].name, 'C2');
     const merged = await mergeDirectoryToData(dir);
     assert.strictEqual(merged.collections.length, 1);
+    const { DEFAULT_DATA_FILENAME } = require('../../out/storage');
+    assert.strictEqual(DEFAULT_DATA_FILENAME, 'puffin-data.json');
     assert.strictEqual(detectStorageMode(''), 'single');
     assert.strictEqual(detectStorageMode('/x/data.json'), 'single');
-    assert.strictEqual(detectStorageMode('/x/tl-data'), 'directory');
+    assert.strictEqual(detectStorageMode('/x/puffin-data'), 'directory');
     assert.strictEqual(detectStorageMode('/x/data.json', 'multi'), 'directory');
   });
   await test('Store works on a directory adapter', async () => {
