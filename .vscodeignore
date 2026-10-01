@@ -16,3 +16,14 @@ package-lock.json
 .github/**
 media/icon-1024.png
 media/screenshots/**
+**/*.ts
+node_modules/**/test/**
+node_modules/**/tests/**
+node_modules/**/*.md
+node_modules/**/Readme.md
+node_modules/**/readme.md
+node_modules/**/LICENSE.md
+node_modules/**/license.md
+node_modules/**/yarn.lock
+node_modules/**/package-lock.json
+node_modules/**/.github/**
