@@ -802,6 +802,9 @@ async function main() {
 
   server.close();
 
+  console.log('\n== response find ==');
+  await require('./responseFind')(test);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) {
     for (const f of failures) console.error(`FAILED: ${f.name}\n`, f.e);

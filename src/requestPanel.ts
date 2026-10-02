@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, genId, now } from './models';
 import { LicenseState } from './license';
 import { UI_CSS } from './uiTheme';
+import { findLiteralMatches, highlightWindow, nearestMatchIndex, RESPONSE_FIND_ALL_MAX, RESPONSE_FIND_MATCH_CAP, RESPONSE_FIND_WINDOW } from './responseFind';
 
 export interface RequestPanelCallbacks {
   onSave(req: TLRequest): Promise<void>;
@@ -440,8 +441,51 @@ ${UI_CSS}
     box-shadow: 0 1px 2px rgba(0,0,0,.12);
   }
   .subtab.active:hover { opacity:1; background: var(--vscode-input-background, var(--tl-bg)); }
-  .resp-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0; margin:4px 0 8px; min-width:0; }
-  .resp-tools .subtabs { margin:0; min-width:0; }
+  .resp-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0; margin:4px 0 8px; min-width:0; flex-wrap:wrap; row-gap:6px; }
+  .resp-tools .subtabs { margin:0; min-width:0; flex:1 1 auto; width:auto; }
+  .resp-actions { display:flex; align-items:center; gap:6px; margin-left:auto; min-width:0; max-width:100%; }
+  .resp-find { display:flex; align-items:center; gap:2px; min-width:0; }
+  #resp-find-input {
+    width:7.75rem; min-width:4.5rem; flex:1 1 6rem;
+    font-size:12px; line-height:1.3; padding:3px 10px;
+    border-radius:var(--tl-pill);
+  }
+  #resp-find-input::placeholder { opacity:.45; }
+  #resp-find-input.none { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-testing-iconFailed, #f85149)); }
+  .find-count {
+    font-size:11px; opacity:.62; white-space:nowrap;
+    font-variant-numeric:tabular-nums; letter-spacing:-0.01em;
+    padding:0 4px; flex:0 0 auto;
+  }
+  .find-count:empty { display:none; }
+  .find-count.none { color: var(--vscode-errorForeground, var(--vscode-testing-iconFailed, #f85149)); opacity:.95; }
+  .find-nav, .find-case {
+    font-size:12px; line-height:1; padding:3px 6px; opacity:.8;
+    border-radius:var(--tl-pill); flex-shrink:0;
+  }
+  .find-nav { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; padding:0; }
+  .find-nav svg { display:block; }
+  .find-case { font-size:11px; letter-spacing:-0.04em; font-weight:600; }
+  .find-nav:hover:not(:disabled), .find-case:hover { opacity:1; }
+  .find-case[aria-pressed="true"] {
+    opacity:1;
+    background: var(--vscode-input-background, var(--tl-fill));
+    box-shadow: inset 0 0 0 1px var(--tl-border);
+  }
+  ::highlight(puffin-find) {
+    background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 92, 0, .33));
+  }
+  ::highlight(puffin-find-current) {
+    background-color: var(--vscode-editor-findMatchBackground, rgba(242, 161, 0, .9));
+  }
+  mark.find-hit {
+    background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 92, 0, .33));
+    color: inherit; font: inherit; border-radius: 2px;
+  }
+  mark.find-hit.current {
+    background-color: var(--vscode-editor-findMatchBackground, rgba(242, 161, 0, .9));
+    color: inherit;
+  }
   .resp-error { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; gap:10px; }
   .resp-error-msg {
     flex-shrink:0; font-size:13px; letter-spacing:-0.015em;
@@ -748,7 +792,16 @@ ${UI_CSS}
         <button type="button" class="subtab" data-rv="timeline">Timeline</button>
         <button type="button" class="subtab" data-rv="request" title="Raw log of the request that was sent">Request</button>
       </div>
-      <button type="button" class="ghost" id="resp-copy" title="Copy this response view. Triple-click the body to copy.">Copy</button>
+      <div class="resp-actions">
+        <div class="resp-find" role="search">
+          <input type="text" id="resp-find-input" placeholder="Find" aria-label="Find in response" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="button" class="ghost find-case" id="resp-find-case" title="Match case" aria-pressed="false" aria-label="Match case">Aa</button>
+          <span id="resp-find-count" class="find-count" aria-live="polite" aria-atomic="true"></span>
+          <button type="button" class="ghost find-nav" id="resp-find-prev" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.4 7.6 6 4l3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="ghost find-nav" id="resp-find-next" title="Next match (Enter)" aria-label="Next match" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.4 4.4 6 8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <button type="button" class="ghost" id="resp-copy" title="Copy this response view. Triple-click the body to copy.">Copy</button>
+      </div>
     </div>
     <pre class="body-view" id="rv-body"></pre>
     <pre class="body-view hidden" id="rv-raw"></pre>
@@ -1140,6 +1193,7 @@ ${UI_CSS}
     $('resp-area').classList.add('hidden');
     $('resp-loading').classList.remove('hidden');
     resetCopyButton();
+    refreshResponseFind({ resetIndex: true, scroll: false });
   }
   const responseViewIds = ['rv-body', 'rv-raw', 'rv-headers', 'rv-timeline', 'rv-request'];
   function visibleResponseEl() {
@@ -1310,6 +1364,7 @@ ${UI_CSS}
       }
     }
     if (isTextField(e.target)) return;
+    if (e.target && e.target.closest && e.target.closest('.resp-find')) return;
     const active = document.activeElement;
     if (isTextField(active)) active.blur();
   });
@@ -1594,6 +1649,7 @@ ${UI_CSS}
       $('resp-error-msg').textContent = payload.error;
       $('sent-block').classList.toggle('hidden', !sentLog);
       $('resp-badge').textContent = '';
+      refreshResponseFind({ resetIndex: true, scroll: false });
       return;
     }
     const r = payload.response;
@@ -1623,6 +1679,7 @@ ${UI_CSS}
     }
     if (!(payload.tests || []).length) tr.innerHTML = '<span class="muted">no tests ran</span>';
     $('resp-badge').textContent = '· ' + r.status;
+    refreshResponseFind({ resetIndex: true, scroll: true });
   }
   function fmtSize(n){
     if (n == null) return '';
@@ -1636,7 +1693,378 @@ ${UI_CSS}
     for (const id of responseViewIds) $(id).classList.add('hidden');
     const viewId = {pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline', request:'rv-request'}[b.dataset.rv];
     if (viewId && $(viewId)) $(viewId).classList.remove('hidden');
+    refreshResponseFind({ resetIndex: true, scroll: true });
   }));
+
+  // ---------- response find ----------
+  const RESPONSE_FIND_MATCH_CAP = ${RESPONSE_FIND_MATCH_CAP};
+  const RESPONSE_FIND_ALL_MAX = ${RESPONSE_FIND_ALL_MAX};
+  const RESPONSE_FIND_WINDOW = ${RESPONSE_FIND_WINDOW};
+  const nearestMatchIndex = ${nearestMatchIndex.toString()};
+  const highlightWindow = ${highlightWindow.toString()};
+  const findLiteralMatches = ${findLiteralMatches.toString()};
+  let findQuery = '';
+  let findAppliedQuery = '';
+  let findCase = false;
+  let findAppliedCase = false;
+  let findMatches = [];
+  let findCapped = false;
+  let findIndex = 0;
+  let findNodes = [];
+  let findTextLength = 0;
+  let findRoot = null;
+  let findScrolling = false;
+  let findScrollGen = 0;
+  let findTimer = 0;
+  let findGen = 0;
+  let findScrollTimer = 0;
+  function cssFindSupported() {
+    return typeof Highlight === 'function' && typeof CSS !== 'undefined' && CSS.highlights && typeof CSS.highlights.set === 'function';
+  }
+  function clearMarks(root) {
+    if (!root || !root.querySelectorAll) return;
+    const marks = root.querySelectorAll('mark.find-hit');
+    for (let i = marks.length - 1; i >= 0; i--) {
+      const mark = marks[i];
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+      parent.removeChild(mark);
+    }
+  }
+  function clearFindDecorations() {
+    if (typeof CSS !== 'undefined' && CSS.highlights && typeof CSS.highlights.delete === 'function') {
+      CSS.highlights.delete('puffin-find');
+      CSS.highlights.delete('puffin-find-current');
+    }
+    for (let i = 0; i < responseViewIds.length; i++) clearMarks($(responseViewIds[i]));
+  }
+  function collectTextNodes(root) {
+    const nodes = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    let offset = 0;
+    let node = walker.nextNode();
+    while (node) {
+      const value = node.nodeValue || '';
+      if (value.length) {
+        nodes.push({ node: node, start: offset, end: offset + value.length });
+        offset += value.length;
+      }
+      node = walker.nextNode();
+    }
+    return { nodes: nodes, length: offset };
+  }
+  function nodeAt(nodes, offset, isEnd) {
+    let lo = 0;
+    let hi = nodes.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const item = nodes[mid];
+      if (!isEnd) {
+        if (offset < item.start) hi = mid - 1;
+        else if (offset >= item.end) lo = mid + 1;
+        else return item;
+      } else if (offset <= item.start) hi = mid - 1;
+      else if (offset > item.end) lo = mid + 1;
+      else return item;
+    }
+    return null;
+  }
+  function rangeForMatch(nodes, start, end) {
+    if (!nodes.length || end <= start) return null;
+    const a = nodeAt(nodes, start, false);
+    const b = nodeAt(nodes, end, true);
+    if (!a || !b) return null;
+    const range = document.createRange();
+    try {
+      range.setStart(a.node, start - a.start);
+      range.setEnd(b.node, end - b.start);
+    } catch (err) {
+      return null;
+    }
+    return range;
+  }
+  function setFindHighlight(name, ranges) {
+    if (!cssFindSupported()) return;
+    if (!ranges.length) {
+      CSS.highlights.delete(name);
+      return;
+    }
+    const highlight = new Highlight();
+    for (let i = 0; i < ranges.length; i++) highlight.add(ranges[i]);
+    CSS.highlights.set(name, highlight);
+  }
+  function anchorFromScroll(pre) {
+    const span = pre.scrollHeight - pre.clientHeight;
+    if (span <= 0 || !findTextLength) return 0;
+    const ratio = pre.scrollTop / span;
+    if (ratio <= 0) return 0;
+    if (ratio >= 1) return findTextLength;
+    return Math.floor(ratio * findTextLength);
+  }
+  function scrollMatchIntoView(range, pre) {
+    if (!range || !pre || pre.classList.contains('hidden')) return;
+    const rects = range.getClientRects();
+    const rect = rects.length ? rects[0] : range.getBoundingClientRect();
+    if (!rect || (!rect.height && !rect.width)) return;
+    const box = pre.getBoundingClientRect();
+    const pad = 20;
+    if (rect.top >= box.top + pad && rect.bottom <= box.bottom - pad) return;
+    const delta = rect.top - box.top - Math.max(pad, pre.clientHeight / 3);
+    findScrolling = true;
+    pre.scrollTop += delta;
+    findScrolling = false;
+  }
+  function scrollElementIntoView(el, pre) {
+    if (!el || !pre || pre.classList.contains('hidden')) return;
+    const rect = el.getBoundingClientRect();
+    const box = pre.getBoundingClientRect();
+    const pad = 20;
+    if (rect.top >= box.top + pad && rect.bottom <= box.bottom - pad) return;
+    const delta = rect.top - box.top - Math.max(pad, pre.clientHeight / 3);
+    findScrolling = true;
+    pre.scrollTop += delta;
+    findScrolling = false;
+  }
+  function scheduleScroll(range, el, pre) {
+    const gen = ++findScrollGen;
+    requestAnimationFrame(function () {
+      if (gen !== findScrollGen) return;
+      if (range) scrollMatchIntoView(range, pre);
+      else scrollElementIntoView(el, pre);
+    });
+  }
+  function wrapTextSlice(node, localStart, localEnd, className) {
+    if (!node || !node.parentNode) return null;
+    const text = node.nodeValue || '';
+    const mark = document.createElement('mark');
+    mark.className = className;
+    mark.textContent = text.slice(localStart, localEnd);
+    const frag = document.createDocumentFragment();
+    if (localStart > 0) frag.appendChild(document.createTextNode(text.slice(0, localStart)));
+    frag.appendChild(mark);
+    if (localEnd < text.length) frag.appendChild(document.createTextNode(text.slice(localEnd)));
+    node.parentNode.replaceChild(frag, node);
+    return mark;
+  }
+  function wrapMatch(nodes, start, end, className) {
+    const slices = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const item = nodes[i];
+      if (item.end <= start) continue;
+      if (item.start >= end) break;
+      const localStart = Math.max(0, start - item.start);
+      const localEnd = Math.min((item.node.nodeValue || '').length, end - item.start);
+      if (localEnd > localStart) slices.push({ node: item.node, localStart: localStart, localEnd: localEnd });
+    }
+    let firstMark = null;
+    for (let i = slices.length - 1; i >= 0; i--) {
+      const mark = wrapTextSlice(slices[i].node, slices[i].localStart, slices[i].localEnd, className);
+      if (mark) firstMark = mark;
+    }
+    return firstMark;
+  }
+  function updateFindChrome() {
+    const count = $('resp-find-count');
+    const prev = $('resp-find-prev');
+    const next = $('resp-find-next');
+    const input = $('resp-find-input');
+    if (!count || !prev || !next) return;
+    if (!findQuery) {
+      count.textContent = '';
+      count.classList.remove('none');
+      count.removeAttribute('title');
+      if (input) input.classList.remove('none');
+      prev.disabled = true;
+      next.disabled = true;
+      return;
+    }
+    if (!findMatches.length) {
+      count.textContent = 'No results';
+      count.classList.add('none');
+      count.removeAttribute('title');
+      if (input) input.classList.add('none');
+      prev.disabled = true;
+      next.disabled = true;
+      return;
+    }
+    count.classList.remove('none');
+    if (input) input.classList.remove('none');
+    const totalLabel = findCapped ? String(findMatches.length) + '+' : String(findMatches.length);
+    count.textContent = (findIndex + 1) + ' of ' + totalLabel;
+    if (findCapped) count.title = 'Showing the first ' + findMatches.length + ' matches';
+    else count.removeAttribute('title');
+    prev.disabled = false;
+    next.disabled = false;
+  }
+  function paintResponseFind(scrollCurrent) {
+    const pre = findRoot;
+    if (!pre || !findQuery || !findMatches.length) {
+      clearFindDecorations();
+      return;
+    }
+    const current = findMatches[findIndex];
+    const anchor = scrollCurrent && current ? current.start : anchorFromScroll(pre);
+    const windowed = highlightWindow(findMatches, findIndex, anchor, RESPONSE_FIND_ALL_MAX, RESPONSE_FIND_WINDOW);
+    if (cssFindSupported()) {
+      clearMarks(pre);
+      const rest = [];
+      let curRange = null;
+      for (let i = 0; i < windowed.length; i++) {
+        const m = windowed[i];
+        const range = rangeForMatch(findNodes, m.start, m.end);
+        if (!range) continue;
+        if (current && m.start === current.start && m.end === current.end) curRange = range;
+        else rest.push(range);
+      }
+      if (!curRange && current) curRange = rangeForMatch(findNodes, current.start, current.end);
+      setFindHighlight('puffin-find', rest);
+      setFindHighlight('puffin-find-current', curRange ? [curRange] : []);
+      if (scrollCurrent && curRange) scheduleScroll(curRange, null, pre);
+      return;
+    }
+    clearFindDecorations();
+    const ordered = windowed.slice().sort(function (a, b) { return b.start - a.start; });
+    let currentEl = null;
+    for (let i = 0; i < ordered.length; i++) {
+      const m = ordered[i];
+      const indexed = collectTextNodes(pre);
+      const cls = current && m.start === current.start && m.end === current.end ? 'find-hit current' : 'find-hit';
+      const el = wrapMatch(indexed.nodes, m.start, m.end, cls);
+      if (current && m.start === current.start && m.end === current.end) currentEl = el;
+    }
+    if (scrollCurrent && currentEl) scheduleScroll(null, currentEl, pre);
+  }
+  function runResponseFind(opts) {
+    opts = opts || {};
+    const input = $('resp-find-input');
+    findQuery = input ? input.value : '';
+    findAppliedQuery = findQuery;
+    findAppliedCase = findCase;
+    const area = $('resp-area');
+    const pre = visibleResponseEl();
+    if (!findQuery || !pre || !area || area.classList.contains('hidden')) {
+      clearFindDecorations();
+      findMatches = [];
+      findCapped = false;
+      findIndex = 0;
+      findNodes = [];
+      findTextLength = 0;
+      findRoot = pre && findQuery ? pre : null;
+      updateFindChrome();
+      return;
+    }
+    clearFindDecorations();
+    const indexed = collectTextNodes(pre);
+    findNodes = indexed.nodes;
+    findTextLength = indexed.length;
+    findRoot = pre;
+    const result = findLiteralMatches(pre.textContent || '', findQuery, findCase, RESPONSE_FIND_MATCH_CAP);
+    findMatches = result.matches;
+    findCapped = result.capped;
+    if (opts.resetIndex || findIndex >= findMatches.length || findIndex < 0) findIndex = 0;
+    updateFindChrome();
+    paintResponseFind(!!opts.scroll);
+  }
+  function refreshResponseFind(opts) {
+    clearTimeout(findTimer);
+    findTimer = 0;
+    findGen++;
+    runResponseFind(opts || { resetIndex: true, scroll: false });
+  }
+  function scheduleResponseFind() {
+    const gen = ++findGen;
+    clearTimeout(findTimer);
+    const value = $('resp-find-input').value;
+    findTimer = setTimeout(function () {
+      findTimer = 0;
+      if (gen !== findGen) return;
+      runResponseFind({ resetIndex: true, scroll: !!value && $('resp-find-input').value === value });
+    }, value ? 160 : 0);
+  }
+  function stepResponseFind(delta) {
+    const input = $('resp-find-input');
+    if (!input) return;
+    if (input.value !== findAppliedQuery || findCase !== findAppliedCase) {
+      runResponseFind({ resetIndex: true, scroll: true });
+      return;
+    }
+    if (!findMatches.length) return;
+    findIndex = (findIndex + delta) % findMatches.length;
+    if (findIndex < 0) findIndex += findMatches.length;
+    updateFindChrome();
+    paintResponseFind(true);
+  }
+  function onFindScroll(e) {
+    if (findScrolling) return;
+    if (!findQuery || findMatches.length <= RESPONSE_FIND_ALL_MAX) return;
+    if (e.target !== findRoot) return;
+    clearTimeout(findScrollTimer);
+    findScrollTimer = setTimeout(function () { paintResponseFind(false); }, 90);
+  }
+  const findInput = $('resp-find-input');
+  if (findInput) {
+    const findKey = navigator.platform && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘F' : 'Ctrl+F';
+    findInput.title = 'Find in response (' + findKey + ')';
+    findInput.addEventListener('input', scheduleResponseFind);
+    findInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (findInput.value) {
+          findInput.value = '';
+          refreshResponseFind({ resetIndex: true, scroll: false });
+        }
+        findInput.blur();
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        stepResponseFind(e.shiftKey ? -1 : 1);
+      }
+    });
+  }
+  const findCaseBtn = $('resp-find-case');
+  if (findCaseBtn) {
+    findCaseBtn.addEventListener('click', function () {
+      findCase = !findCase;
+      findCaseBtn.setAttribute('aria-pressed', findCase ? 'true' : 'false');
+      refreshResponseFind({ resetIndex: true, scroll: true });
+    });
+  }
+  const findPrevBtn = $('resp-find-prev');
+  const findNextBtn = $('resp-find-next');
+  if (findPrevBtn) findPrevBtn.addEventListener('click', function () { stepResponseFind(-1); });
+  if (findNextBtn) findNextBtn.addEventListener('click', function () { stepResponseFind(1); });
+  for (let i = 0; i < responseViewIds.length; i++) {
+    const view = $(responseViewIds[i]);
+    if (view) view.addEventListener('scroll', onFindScroll, { passive: true });
+  }
+  document.addEventListener('keydown', function (e) {
+    const key = e.key;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.shiftKey && !e.altKey && (key === 'f' || key === 'F')) {
+      const active = document.activeElement;
+      if (isTextField(active) && active.id !== 'resp-find-input') return;
+      const area = $('resp-area');
+      if (!area || area.classList.contains('hidden') || !findInput) return;
+      e.preventDefault();
+      e.stopPropagation();
+      findInput.focus();
+      findInput.select();
+      return;
+    }
+    if (key === 'F3' && !e.altKey && !mod) {
+      const active = document.activeElement;
+      if (isTextField(active) && active.id !== 'resp-find-input') return;
+      const area = $('resp-area');
+      if (!area || area.classList.contains('hidden') || !findInput || !findInput.value) return;
+      e.preventDefault();
+      e.stopPropagation();
+      stepResponseFind(e.shiftKey ? -1 : 1);
+    }
+  }, true);
+  updateFindChrome();
 
   // ---------- messages ----------
   window.addEventListener('message', ev => {
