@@ -4,6 +4,7 @@ import { ResolvedVars } from './vars';
 export interface ScriptContextResult {
   console: string[];
   setVars: Record<string, string>;      // environment variable writes
+  unsetVars: string[];                   // environment keys removed by pm.environment.unset
   setGlobals: Record<string, string>;   // collection-scoped writes folded into env map for the session
   tests: { name: string; pass: boolean; error?: string }[];
   clearedVars: boolean;
@@ -28,15 +29,21 @@ export interface RunScriptsInput {
  * No require/process access — only the API surface we expose.
  */
 export async function runScripts(input: RunScriptsInput): Promise<ScriptContextResult> {
-  const result: ScriptContextResult = { console: [], setVars: {}, setGlobals: {}, tests: [], clearedVars: false };
+  const result: ScriptContextResult = { console: [], setVars: {}, unsetVars: [], setGlobals: {}, tests: [], clearedVars: false };
 
   const makePm = (phase: 'pre' | 'test') => {
     const envObj = Object.fromEntries(input.vars.vars);
     const pm: any = {
       environment: {
         get: (k: string) => (k in result.setVars ? result.setVars[k] : envObj[k]) ?? '',
-        set: (k: string, v: any) => { result.setVars[k] = String(v); },
-        unset: (k: string) => { result.setVars[k] = ''; }
+        set: (k: string, v: any) => {
+          result.setVars[k] = String(v);
+          result.unsetVars = result.unsetVars.filter(name => name !== k);
+        },
+        unset: (k: string) => {
+          delete result.setVars[k];
+          if (!result.unsetVars.includes(k)) result.unsetVars.push(k);
+        }
       },
       globals: {
         get: (k: string) => (k in result.setGlobals ? result.setGlobals[k] : envObj[k]),

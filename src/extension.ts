@@ -2,10 +2,16 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { Store } from './store';
 import { VarEngine } from './vars';
-import { CookieJar, SendOptions, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, sendRequest } from './sender';
+import { CookieJar, KeyValueStore, SendOptions, loadTlsSettings, oauth2CacheKey, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, sendRequest, serializeOAuth2Cache, TlsSettings } from './sender';
 import { parseCurl, requestToCurl } from './curl';
 import { exportToPostmanV21 } from './postman-import';
 import { CollectionRunner, RunnerRunReport } from './runner';
+import { prepareRequest, varsWithInheritance } from './inherit';
+import { evaluateSavedAssertions } from './assertions';
+import { folderToHttp, parseHttp } from './httpFile';
+import { HttpCodeLensProvider } from './httpLens';
+import { editInheritedSettings } from './inheritPanel';
+import { EXAMPLE_BODY_CAP, EXAMPLE_MAX_COUNT, SavedExample } from './models';
 import { RequestPanelManager } from './requestPanel';
 import { EnvironmentPanelManager } from './envPanel';
 import { showRunnerReport } from './runnerReport';
@@ -55,6 +61,14 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const secretSet = async (id: string, value: string) => { await ctx.secrets.store(keyFor(id), value); return id; };
   const secretDelete = async (id: string) => { await ctx.secrets.delete(keyFor(id)); };
   function keyFor(id: string): string { return `puffin.secret.${id}`; }
+  const oauthStore: KeyValueStore = {
+    get: key => Promise.resolve(ctx.secrets.get(key)),
+    store: (key, value) => Promise.resolve(ctx.secrets.store(key, value))
+  };
+  ctx.subscriptions.push(vscode.languages.registerCodeLensProvider(
+    [{ language: 'http' }, { pattern: '**/*.{http,rest}' }],
+    new HttpCodeLensProvider()
+  ));
 
   // ---------------- license (Solo Pro) ----------------
   async function refreshLicenseState(): Promise<LicenseState> {
@@ -95,13 +109,18 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     activeEnvironmentId: () => store.activeEnvironmentId,
     selectedCollectionId: () => ctx.workspaceState.get<string>('puffin.lastCollectionId') ?? null,
     resolveVars: async (col) => varEngine().resolve(col?.envIds ?? null),
-    send: async (req, opts) => sendRequest(req, agentSendOptions({
-      timeoutMs: cfg().timeoutMs,
-      cookieJar,
-      varEngine: varEngine(),
-      vars: opts.vars,
-      signal: opts.signal
-    })),
+    send: async (req, opts) => sendRequest(req, {
+      ...agentSendOptions({
+        timeoutMs: cfg().timeoutMs,
+        cookieJar,
+        varEngine: varEngine(),
+        vars: opts.vars,
+        signal: opts.signal
+      }),
+      requestId: req.id,
+      tokenStore: oauthStore,
+      tls: await readTls()
+    }),
     openReview: (draftId) => { reviewPanel.show(bridge, draftId); }
   });
   ctx.subscriptions.push(registerAgentTools(bridge));
@@ -192,6 +211,38 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return false;
   }
 
+  async function readTls(): Promise<TlsSettings | undefined> {
+    const c = vscode.workspace.getConfiguration('puffin');
+    const passphrase = await ctx.secrets.get('puffin.tls.clientKeyPassphrase');
+    return loadTlsSettings({
+      strictSSL: c.get<boolean>('strictSSL', true) !== false,
+      insecureHosts: c.get<string[]>('insecureHosts', []),
+      caFile: c.get<string>('caFile', ''),
+      certFile: c.get<string>('clientCertFile', ''),
+      keyFile: c.get<string>('clientKeyFile', ''),
+      passphrase: passphrase || undefined
+    });
+  }
+
+  async function persistScriptVars(
+    envId: string | undefined,
+    setVars: Record<string, string>,
+    unsetVars: string[]
+  ): Promise<void> {
+    if (!envId) return;
+    if (!Object.keys(setVars || {}).length && !(unsetVars || []).length) return;
+    const written = await store.applyScriptWrites(envId, setVars, unsetVars);
+    for (const item of written.secretWrites) await secretSet(item.id, item.value);
+    for (const id of written.secretDeletes) await secretDelete(id);
+    sidebar.refresh();
+  }
+
+  function absorbScriptVars(target: Map<string, string>, result: { setVars: Record<string, string>; unsetVars?: string[]; setGlobals: Record<string, string> }): void {
+    for (const key of result.unsetVars || []) target.delete(key);
+    for (const [key, value] of Object.entries(result.setVars)) target.set(key, value);
+    for (const [key, value] of Object.entries(result.setGlobals)) target.set(key, value);
+  }
+
   async function sendAndShow(req: TLRequest, col?: TLCollection): Promise<SendResultLike> {
     // Pro gate: non-HTTP transports
     const { protocolOf } = await import('./models');
@@ -206,21 +257,35 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       return gated;
     }
     await panels.postStatus(req.id, 'sending');
+    const prepared = prepareRequest(col, req);
+    const sending = prepared.request;
     const resolved = await resolveVarsFor(col);
     const c = cfg();
+    let tls: TlsSettings | undefined;
+    try {
+      tls = await readTls();
+    } catch (e: any) {
+      const fail: SendResultLike = {
+        request: { method: req.method, url: req.url, headers: {} },
+        error: e.message || String(e),
+        timeline: [], tests: [], scriptLogs: []
+      };
+      await panels.postResponse(req.id, fail);
+      return fail;
+    }
 
     // pre-request scripts
-    let vars = resolved.vars;
+    let vars = varsWithInheritance(resolved.vars, prepared.inheritedVars);
     let logs: string[] = [];
     let tests: { name: string; pass: boolean; error?: string }[] | undefined;
     const preCodes = (req.scripts?.preRequest || []).map(s => s.code);
     if (preCodes.length) {
       try {
-        const draft = draftOf(req, vars, varEngine());
+        const draft = draftOf(sending, vars, varEngine());
         const pre = await runScripts({ preRequestCode: preCodes, vars: { env: resolved.env, vars }, requestDraft: draft });
         logs = pre.console;
-        for (const [k, v] of Object.entries(pre.setVars)) vars.set(k, v);
-        for (const [k, v] of Object.entries(pre.setGlobals)) vars.set(k, v);
+        absorbScriptVars(vars, pre);
+        await persistScriptVars(resolved.env?.id, { ...pre.setVars, ...pre.setGlobals }, pre.unsetVars);
       } catch (e: any) {
         const fail: SendResultLike = {
           request: { method: req.method, url: req.url, headers: {} },
@@ -239,10 +304,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       rememberCookies: c.rememberCookies,
       cookieJar,
       varEngine: varEngine(),
-      vars
+      vars,
+      requestId: req.id,
+      tokenStore: oauthStore,
+      tls
     };
 
-    const result = await (await import('./senders')).dispatchRequest(req, opts);
+    const result = await (await import('./senders')).dispatchRequest(sending, opts);
 
     // test scripts
     const testCodes = (req.scripts?.test || []).map(s => s.code);
@@ -251,7 +319,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         const after = await runScripts({
           testCode: testCodes,
           vars: { env: resolved.env, vars },
-          requestDraft: draftOf(req, vars, varEngine()),
+          requestDraft: draftOf(sending, vars, varEngine()),
           response: {
             status: result.response.status,
             statusText: result.response.statusText,
@@ -263,10 +331,16 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         });
         tests = after.tests;
         logs = [...logs, ...after.console];
+        absorbScriptVars(vars, after);
+        await persistScriptVars(resolved.env?.id, { ...after.setVars, ...after.setGlobals }, after.unsetVars);
       } catch (e: any) {
         tests = [{ name: '(script crashed)', pass: false, error: e.message }];
       }
     }
+    const declarative = result.response
+      ? evaluateSavedAssertions(result.response.status, result.response.bodyText, req.assertions)
+      : evaluateSavedAssertions(undefined, undefined, req.assertions);
+    if (declarative.length) tests = [...(tests || []), ...declarative];
 
     result.tests = tests;
     result.scriptLogs = logs;
@@ -316,7 +390,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       timeMs: result.response?.timeMs ?? 0,
       sizeBytes: result.response?.sizeBytes ?? 0,
       at: Date.now(),
-      requestBodyText: result.request.bodyText?.slice(0, 4000)
+      requestBodyText: result.request.bodyText?.slice(0, 4000),
+      responsePreview: result.response?.bodyText?.slice(0, 2000)
     };
     await store.pushHistory(entry);
   }
@@ -396,19 +471,58 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     const found = store.findRequest(requestId);
     if (!found) return;
     await ctx.workspaceState.update('puffin.lastCollectionId', found.col.id);
-    const envName = activeEnvName();
     await panels.show(found.req, {
       onSave: r => store.updateRequest(r),
       onSend: r => { void sendAndShow(r, found.col); },
-      onGetOAuth2Token: oauth2Cfg => getOAuth2Token(oauth2Cfg),
+      onGetOAuth2Token: (oauth2Cfg, id) => getOAuth2Token(oauth2Cfg, id || requestId),
       onPickBinaryFile: pickBinaryFile,
-      activeEnvName: () => envName,
+      activeEnvName: () => activeEnvName(),
       resolvePreviewVars: async text => {
         const resolved = await resolveVarsFor(found.col);
-        return varEngine().substitute(text, resolved.vars);
-      }
+        const prepared = prepareRequest(found.col, found.req);
+        const vars = varsWithInheritance(resolved.vars, prepared.inheritedVars);
+        return varEngine().substitute(text, vars);
+      },
+      onSaveExample: (_id, name, payload) => saveExample(requestId, name, payload),
+      onDiffExample: (exampleId, current) => diffExample(requestId, exampleId, current)
     });
-    void panels.broadcastEnv(envName);
+    void panels.broadcastEnv(activeEnvName());
+  }
+
+  async function saveExample(requestId: string, name: string, payload: { status: number; statusText: string; headers: Record<string, string>; body: string }): Promise<SavedExample[] | undefined> {
+    const found = store.findRequest(requestId);
+    if (!found) return undefined;
+    const example: SavedExample = {
+      id: genId(),
+      name: name.trim() || 'example',
+      status: payload.status,
+      statusText: payload.statusText || '',
+      headers: payload.headers || {},
+      body: (payload.body || '').slice(0, EXAMPLE_BODY_CAP),
+      createdAt: Date.now()
+    };
+    const examples = [...(found.req.examples || []), example].slice(-EXAMPLE_MAX_COUNT);
+    found.req.examples = examples;
+    found.req.updatedAt = Date.now();
+    await store.updateRequest(found.req);
+    return examples;
+  }
+
+  async function diffExample(requestId: string, exampleId: string, current: string): Promise<void> {
+    const found = store.findRequest(requestId);
+    const example = found?.req.examples?.find(item => item.id === exampleId);
+    if (!example) {
+      vscode.window.showInformationMessage('Save an example response first.');
+      return;
+    }
+    const left = await vscode.workspace.openTextDocument({ language: 'json', content: exampleDocument(example) });
+    const right = await vscode.workspace.openTextDocument({ language: 'json', content: current || '' });
+    await vscode.commands.executeCommand('vscode.diff', left.uri, right.uri, `${example.name} ↔ response`);
+  }
+
+  function exampleDocument(example: SavedExample): string {
+    const headers = Object.entries(example.headers || {}).map(([key, value]) => `${key}: ${value}`).join('\n');
+    return `HTTP ${example.status} ${example.statusText}\n${headers}\n\n${example.body}`;
   }
 
   async function pickBinaryFile(): Promise<string | undefined> {
@@ -578,25 +692,56 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       }
     }
 
+    await executeRun(col, col.root, { iterations, delayMs, dataRows });
+  }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.runFolder', async (arg?: any) => {
+    const id = typeof arg === 'string' ? arg : arg?.node?.id;
+    const found = id ? store.findFolder(id) : undefined;
+    if (!found) return;
+    if (collectionHasNonHttp(found.col) && !await requirePro(ctx, getLicenseState, 'WebSocket/SSE/gRPC collection runs')) return;
+    await executeRun(found.col, found.folder, { iterations: 1, delayMs: 0 });
+  }));
+
+  async function executeRun(
+    col: TLCollection,
+    folder: TLFolder,
+    opts: { iterations: number; delayMs: number; dataRows?: Record<string, string>[]; onlyIds?: string[] }
+  ): Promise<void> {
+    const label = folder.id === col.root.id ? col.name : `${col.name} / ${folder.name}`;
+    let tls: TlsSettings | undefined;
+    try { tls = await readTls(); } catch (e: any) {
+      vscode.window.showErrorMessage(e.message || String(e));
+      return;
+    }
     await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Running "${col.name}"`, cancellable: true },
+      { location: vscode.ProgressLocation.Notification, title: `Running "${label}"`, cancellable: true },
       async (progress, token) => {
         const runner = new CollectionRunner();
         token.onCancellationRequested(() => runner.abort());
         const resolved = await resolveVarsFor(col);
         const c = cfg();
-        const sub = runner.onProgress(p => progress.report({ message: `${p.index}/${p.total} · ${p.name}`, increment: (100 / p.total) }));
+        const sub = runner.onProgress(p => progress.report({ message: `${p.index}/${p.total} · ${p.name}`, increment: p.total ? (100 / p.total) : 0 }));
         try {
           const report = await runner.run(
-            col.name, col.root,
-            { timeoutMs: c.timeoutMs, followRedirects: c.followRedirects, rememberCookies: c.rememberCookies, cookieJar, varEngine: varEngine() },
-            resolved, secretGet, iterations, delayMs,
-            { iterationCount: iterations, delayMs, dataRows }
+            label, folder,
+            {
+              timeoutMs: c.timeoutMs, followRedirects: c.followRedirects, rememberCookies: c.rememberCookies,
+              cookieJar, varEngine: varEngine(), tls, tokenStore: oauthStore
+            },
+            resolved, secretGet, opts.iterations, opts.delayMs,
+            {
+              iterationCount: opts.iterations, delayMs: opts.delayMs, dataRows: opts.dataRows,
+              onlyRequestIds: opts.onlyIds, collection: col,
+              onScriptVars: async (envId, setVars, unsetVars, setGlobals) => {
+                await persistScriptVars(envId, { ...setVars, ...(setGlobals || {}) }, unsetVars);
+              }
+            }
           );
           for (const item of report.items) {
             await pushHistoryById(item.requestId, item.result, col);
           }
-          showRunnerReport(report, () => {});
+          showRunnerReport(report, ids => { void executeRun(col, folder, { iterations: 1, delayMs: 0, onlyIds: ids }); });
           if (report.failed > 0 || report.errors > 0) {
             vscode.window.showWarningMessage(`Runner finished with failures (${report.failed} failed assertions, ${report.errors} errors).`);
           } else {
@@ -607,7 +752,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         }
       }
     );
-  }));
+  }
 
   async function pushHistoryById(requestId: string, result: SendResultLike, col: TLCollection): Promise<void> {
     const found = store.findRequest(requestId);
@@ -711,6 +856,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         headers: parsed.headers,
         body: parsed.body,
         auth: parsed.auth,
+        insecure: parsed.insecure,
         scripts: { preRequest: [], test: [] },
         createdAt: now(), updatedAt: now()
       };
@@ -721,6 +867,107 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       vscode.window.showErrorMessage(`cURL import failed: ${e.message}`);
     }
   }
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.exportHttp', async (arg?: any) => {
+    const id = typeof arg === 'string' ? arg : arg?.node?.id;
+    const folder = id ? store.findFolder(id) : undefined;
+    const col = folder?.col || resolveCollectionArg(arg) || await pickCollection('Export which collection as .http?');
+    const root = folder?.folder || col?.root;
+    if (!col || !root) return;
+    const text = folderToHttp(root);
+    const uri = await vscode.window.showSaveDialog({
+      defaultUri: vscode.Uri.file(`${col.name.replace(/[^\w.-]+/g, '_')}.http`),
+      filters: { HTTP: ['http', 'rest'] }
+    });
+    if (uri) {
+      await vscode.workspace.fs.writeFile(uri, Buffer.from(text, 'utf8'));
+      vscode.window.showInformationMessage(`Exported ${uri.fsPath}`);
+    }
+  }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importHttp', async () => {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      filters: { HTTP: ['http', 'rest'] },
+      title: 'Import .http / .rest file'
+    });
+    if (!uris?.[0]) return;
+    const text = Buffer.from(await vscode.workspace.fs.readFile(uris[0])).toString('utf8');
+    const blocks = parseHttp(text);
+    if (!blocks.length) {
+      vscode.window.showErrorMessage('No HTTP requests found in that file.');
+      return;
+    }
+    const col = await pickCollection('Import into which collection?');
+    if (!col) return;
+    for (const block of blocks) {
+      const req = newRequestShell(block.name, block.url, block.method);
+      req.headers = block.headers;
+      req.body = block.body;
+      await store.addChild(col.root.id, req);
+    }
+    vscode.window.showInformationMessage(`Imported ${blocks.length} request(s) into "${col.name}".`);
+  }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.sendHttpRequest', async (arg?: { text?: string; name?: string }) => {
+    const text = arg?.text || vscode.window.activeTextEditor?.document.getText() || '';
+    const blocks = parseHttp(text);
+    const block = blocks[0];
+    if (!block) {
+      vscode.window.showWarningMessage('No HTTP request found to send.');
+      return;
+    }
+    let col = store.collections.find(item => item.name === 'HTTP files');
+    if (!col) col = await store.addCollection('HTTP files');
+    const existing = col.root.children.find(node => !isFolder(node) && node.name === block.name && node.url === block.url) as TLRequest | undefined;
+    let req = existing;
+    if (req) {
+      req.method = block.method;
+      req.headers = block.headers;
+      req.body = block.body;
+      req.updatedAt = now();
+      await store.updateRequest(req);
+    } else {
+      req = newRequestShell(block.name, block.url, block.method);
+      req.headers = block.headers;
+      req.body = block.body;
+      await store.addChild(col.root.id, req);
+    }
+    await openRequestEditor(req.id);
+    await sendAndShow(req, col);
+  }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.editInheritance', async (arg?: any) => {
+    const id = typeof arg === 'string' ? arg : arg?.node?.id || arg?.col?.id;
+    if (!id) return;
+    const asCollection = store.findCollection(id);
+    const asFolder = asCollection ? undefined : store.findFolder(id);
+    const col = asCollection || asFolder?.col;
+    if (!col) return;
+    const folder = asCollection ? undefined : asFolder?.folder;
+    const target = {
+      id,
+      title: folder ? `${col.name} / ${folder.name}` : col.name,
+      auth: folder ? folder.auth : col.auth,
+      headers: folder ? folder.headers : col.headers,
+      variables: folder ? folder.variables : col.variables
+    };
+    await editInheritedSettings(target, async patch => {
+      await store.updateInheritedSettings(id, patch);
+    });
+  }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.setClientCertPassphrase', async () => {
+    const value = await vscode.window.showInputBox({
+      prompt: 'Client certificate key passphrase (stored in Secret Storage)',
+      password: true,
+      ignoreFocusOut: true
+    });
+    if (value === undefined) return;
+    if (!value) await ctx.secrets.delete('puffin.tls.clientKeyPassphrase');
+    else await ctx.secrets.store('puffin.tls.clientKeyPassphrase', value);
+    vscode.window.showInformationMessage(value ? 'Client key passphrase saved.' : 'Client key passphrase cleared.');
+  }));
 
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.importOpenApi', async () => {
     if (!await requirePro(ctx, getLicenseState, 'OpenAPI import')) return;
@@ -935,26 +1182,31 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }));
 
   // ---------------- OAuth2 helper ----------------
-  async function getOAuth2Token(oauth2: any): Promise<string | null> {
-    if (!oauth2?.accessTokenUrl) throw new Error('Token URL is required');
+  async function getOAuth2Token(oauth2: any, requestId: string): Promise<{ ok: boolean; error?: string }> {
+    if (!oauth2?.accessTokenUrl) return { ok: false, error: 'Token URL is required' };
     const grant = oauth2.grantType || 'client_credentials';
-    let tokens;
-    if (grant === 'client_credentials') {
-      tokens = await oauth2ClientCredentials(oauth2.accessTokenUrl, oauth2.clientId, oauth2.clientSecret || undefined, oauth2.scope || undefined, cfg().timeoutMs);
-    } else if (grant === 'password') {
-      tokens = await oauth2Password(oauth2.accessTokenUrl, oauth2.clientId, oauth2.clientSecret || undefined, oauth2.username, oauth2.password, oauth2.scope || undefined, cfg().timeoutMs);
-    } else {
-      if (!oauth2.authorizationUrl) throw new Error('Auth URL is required for authorization_code flow');
-      tokens = await oauth2AuthorizationCode({
-        authorizationUrl: oauth2.authorizationUrl,
-        tokenUrl: oauth2.accessTokenUrl,
-        clientId: oauth2.clientId,
-        clientSecret: oauth2.clientSecret || undefined,
-        scope: oauth2.scope || undefined,
-        callbackPort: cfg().oauth2Port
-      });
+    try {
+      let tokens;
+      if (grant === 'client_credentials') {
+        tokens = await oauth2ClientCredentials(oauth2.accessTokenUrl, oauth2.clientId, oauth2.clientSecret || undefined, oauth2.scope || undefined, cfg().timeoutMs);
+      } else if (grant === 'password') {
+        tokens = await oauth2Password(oauth2.accessTokenUrl, oauth2.clientId, oauth2.clientSecret || undefined, oauth2.username, oauth2.password, oauth2.scope || undefined, cfg().timeoutMs);
+      } else {
+        if (!oauth2.authorizationUrl) return { ok: false, error: 'Auth URL is required for authorization_code flow' };
+        tokens = await oauth2AuthorizationCode({
+          authorizationUrl: oauth2.authorizationUrl,
+          tokenUrl: oauth2.accessTokenUrl,
+          clientId: oauth2.clientId,
+          clientSecret: oauth2.clientSecret || undefined,
+          scope: oauth2.scope || undefined,
+          callbackPort: cfg().oauth2Port
+        });
+      }
+      await oauthStore.store(oauth2CacheKey(requestId), serializeOAuth2Cache(tokens));
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e.message || String(e) };
     }
-    return String(tokens.accessToken);
   }
 
   // ---------------- history ----------------

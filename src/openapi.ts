@@ -225,8 +225,28 @@ export function exportToOpenApi(col: TLCollection): string {
           if (f.key) props[f.key] = { type: 'string', example: f.value };
         }
         op.requestBody = { content: { 'application/x-www-form-urlencoded': { schema: { type: 'object', properties: props } } } };
+      } else if (mode === 'multipart') {
+        const props: Record<string, any> = {};
+        for (const part of req.body?.multipart || []) {
+          if (!part.key) continue;
+          props[part.key] = part.filePath
+            ? { type: 'string', format: 'binary' }
+            : { type: 'string', example: part.value };
+        }
+        op.requestBody = { content: { 'multipart/form-data': { schema: { type: 'object', properties: props } } } };
       } else if (mode === 'text' || mode === 'xml') {
         op.requestBody = { content: { [mode === 'xml' ? 'application/xml' : 'text/plain']: { example: req.body?.text || '' } } };
+      }
+      if (req.examples?.length) {
+        for (const example of req.examples) {
+          const code = String(example.status || 'default');
+          let value: unknown = example.body;
+          try { value = JSON.parse(example.body); } catch { /* keep text */ }
+          op.responses[code] = {
+            description: example.name || 'Example',
+            content: { 'application/json': { example: value } }
+          };
+        }
       }
       item[req.method.toLowerCase()] = op;
     }

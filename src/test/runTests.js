@@ -301,6 +301,9 @@ async function main() {
         const expected = 'Basic ' + Buffer.from('alice:s3cret').toString('base64');
         if (req.headers.authorization === expected) { res.end(JSON.stringify({ authenticated: true })); }
         else { res.statusCode = 401; res.setHeader('WWW-Authenticate', 'Basic realm="x"'); res.end('denied'); }
+      } else if (pathOnly === '/token') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ access_token: 'refreshed-token', refresh_token: 'rt-2', expires_in: 3600 }));
       } else if (req.url === '/redirect') {
         res.statusCode = 302;
         res.setHeader('Location', '/echo');
@@ -800,7 +803,149 @@ async function main() {
     }
   });
 
+  await test('oauth2 sends the cached bearer and refreshes when expired', async () => {
+    const { oauth2CacheKey } = require('../../out/sender');
+    const { engine, vars } = engineOf({});
+    const req = mkReq({
+      method: 'GET', url: `${base}/echo`,
+      auth: { type: 'oauth2', oauth2: { grantType: 'authorization_code', accessTokenUrl: `${base}/token`, refreshTokenUrl: `${base}/token`, clientId: 'cid' } }
+    });
+    const mem = {};
+    mem[oauth2CacheKey(req.id)] = JSON.stringify({ accessToken: 'stale', refreshToken: 'rt-1', expiresAt: Date.now() - 1000 });
+    const tokenStore = { get: async k => mem[k], store: async (k, v) => { mem[k] = v; } };
+    const result = await sendRequest(req, { ...sendOpts(engine, vars), tokenStore, requestId: req.id });
+    assert.ok(result.response, result.error);
+    const echoed = JSON.parse(result.response.bodyText);
+    assert.strictEqual(echoed.headers.authorization, 'Bearer refreshed-token');
+    assert.ok(String(mem[oauth2CacheKey(req.id)]).includes('refreshed-token'));
+  });
+
+  await test('multipart file and text fields are sent', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const file = path.join(os.tmpdir(), 'puffin-mp.txt');
+    fs.writeFileSync(file, 'file-bytes');
+    const { engine, vars } = engineOf({});
+    const req = mkReq({
+      method: 'POST', url: `${base}/echo`,
+      body: { mode: 'multipart', multipart: [
+        { key: 'note', value: 'hello', enabled: true },
+        { key: 'upload', filePath: file, enabled: true }
+      ] }
+    });
+    const result = await sendRequest(req, sendOpts(engine, vars));
+    assert.ok(result.response, result.error);
+    const echoed = JSON.parse(result.response.bodyText);
+    assert.ok(String(echoed.headers['content-type']).includes('multipart/form-data'));
+    assert.ok(echoed.body.includes('name="note"'));
+    assert.ok(echoed.body.includes('hello'));
+    assert.ok(echoed.body.includes('filename="puffin-mp.txt"'));
+    assert.ok(echoed.body.includes('file-bytes'));
+  });
+
   server.close();
+
+  console.log('\n== features ==');
+  await test('cURL -k and -F become insecure multipart', () => {
+    const r = parseCurl(`curl -k -F note=hello -F upload=@/tmp/a.txt https://example.com/up`);
+    assert.strictEqual(r.insecure, true);
+    assert.strictEqual(r.body.mode, 'multipart');
+    assert.strictEqual(r.body.multipart[0].value, 'hello');
+    assert.strictEqual(r.body.multipart[1].filePath, '/tmp/a.txt');
+  });
+  await test('cURL export round-trips multipart and -k', () => {
+    const req = baseReq({
+      method: 'POST', insecure: true,
+      body: { mode: 'multipart', multipart: [{ key: 'note', value: 'a b', enabled: true }, { key: 'f', filePath: '/tmp/a.txt', enabled: true }] }
+    });
+    const { command } = requestToCurl(req);
+    assert.ok(command.startsWith('curl -k '));
+    const parsed = parseCurl(command);
+    assert.strictEqual(parsed.insecure, true);
+    assert.strictEqual(parsed.body.mode, 'multipart');
+    assert.strictEqual(parsed.body.multipart[1].filePath, '/tmp/a.txt');
+  });
+  await test('unknown {{vars}} are listed and dynamic hints are not', () => {
+    const { VarEngine } = require('../../out/vars');
+    const names = VarEngine.undefinedNames('{{host}}/{{missing}}/{{$guid}}', new Map([['host', 'h']]));
+    assert.deepStrictEqual(names, ['missing']);
+  });
+  await test('pm.environment.unset removes the key', async () => {
+    const res = await runScripts({
+      preRequestCode: ["pm.environment.set('a', '1'); pm.environment.unset('a'); pm.environment.unset('gone');"],
+      vars: { env: undefined, vars: new Map([['gone', 'x']]) },
+      requestDraft: { url: 'https://x/', method: 'GET', headers: {}, bodyMode: 'none' }
+    });
+    assert.strictEqual(res.setVars.a, undefined);
+    assert.deepStrictEqual(res.unsetVars.sort(), ['a', 'gone']);
+  });
+  await test('script writes update the environment and route secrets', async () => {
+    const { applyScriptEnvironmentWrites } = require('../../out/envVars');
+    const envs = [{ id: 'e1', name: 'dev', variables: [{ key: 'host', value: 'old', enabled: true }], secretVariables: [], updatedAt: 1 }];
+    const written = applyScriptEnvironmentWrites(envs, 'e1', { apiToken: 'sekret' }, ['host']);
+    assert.strictEqual(envs[0].variables.find(v => v.key === 'host'), undefined);
+    const token = envs[0].variables.find(v => v.key === 'apiToken');
+    assert.strictEqual(token.isSecret, true);
+    assert.strictEqual(token.value, '');
+    assert.strictEqual(written.secretWrites[0].value, 'sekret');
+  });
+  await test('saved assertions check status and JSON pointers', () => {
+    const { evaluateSavedAssertions } = require('../../out/assertions');
+    const rows = evaluateSavedAssertions(200, '{"id":1}', [
+      { status: 200 },
+      { op: 'exists', pointer: '/id' },
+      { op: 'equals', pointer: '/id', value: 1 },
+      { op: 'type', pointer: '/id', type: 'string' }
+    ]);
+    assert.strictEqual(rows.filter(r => r.pass).length, 3);
+    assert.strictEqual(rows.filter(r => !r.pass).length, 1);
+  });
+  await test('nearest folder auth and headers win over the collection', () => {
+    const { prepareRequest, varsWithInheritance } = require('../../out/inherit');
+    const req = { id: 'r', name: 'n', method: 'GET', url: '{{base}}/x', headers: [{ key: 'X-Own', value: '1' }], auth: { type: 'inherit' }, createdAt: 0, updatedAt: 0 };
+    const folder = { id: 'f', kind: 'folder', name: 'F', auth: { type: 'bearer', bearer: { token: 'folder' } }, headers: [{ key: 'X-From', value: 'folder' }], variables: [{ key: 'base', value: 'https://folder' }], children: [req] };
+    const col = { id: 'c', name: 'C', auth: { type: 'bearer', bearer: { token: 'col' } }, headers: [{ key: 'X-From', value: 'col' }, { key: 'X-Col', value: 'c' }], variables: [{ key: 'base', value: 'https://col' }], root: { id: 'root', kind: 'folder', name: '__root__', children: [folder] }, envIds: [], createdAt: 0, updatedAt: 0 };
+    const prepared = prepareRequest(col, req);
+    assert.strictEqual(prepared.request.auth.bearer.token, 'folder');
+    assert.strictEqual(prepared.request.headers.find(h => h.key === 'X-From').value, 'folder');
+    assert.strictEqual(prepared.request.headers.find(h => h.key === 'X-Own').value, '1');
+    const vars = varsWithInheritance(new Map([['base', 'https://env']]), prepared.inheritedVars);
+    assert.strictEqual(vars.get('base'), 'https://env');
+  });
+  await test('.http export keeps {{vars}} and imports them back', () => {
+    const { folderToHttp, parseHttp } = require('../../out/httpFile');
+    const req = { id: 'r', name: 'List', method: 'GET', url: '{{base}}/users', headers: [{ key: 'Accept', value: 'application/json', enabled: true }], body: { mode: 'none' }, createdAt: 0, updatedAt: 0 };
+    const text = folderToHttp({ id: 'root', kind: 'folder', name: '__root__', children: [req] });
+    assert.ok(text.includes('{{base}}/users'));
+    const blocks = parseHttp(text);
+    assert.strictEqual(blocks.length, 1);
+    assert.strictEqual(blocks[0].url, '{{base}}/users');
+    assert.strictEqual(blocks[0].headers[0].key, 'Accept');
+  });
+  await test('TLS allowlist skips verification for one host', () => {
+    const { buildTransportAgent, shouldRejectUnauthorized } = require('../../out/sender');
+    assert.strictEqual(shouldRejectUnauthorized('localhost', { strictSSL: true, insecureHosts: ['localhost'] }, false), false);
+    assert.strictEqual(shouldRejectUnauthorized('api.example', { strictSSL: true, insecureHosts: ['*.example'] }, false), false);
+    assert.strictEqual(shouldRejectUnauthorized('api.example', { strictSSL: true, insecureHosts: [] }, true), false);
+    const agent = buildTransportAgent('https://localhost/x', { strictSSL: true, insecureHosts: ['localhost'] }, false);
+    assert.strictEqual(agent.options.rejectUnauthorized, false);
+  });
+  await test('Postman export uses formdata for multipart', () => {
+    const col = {
+      id: 'c', name: 'C', envIds: [], createdAt: 0, updatedAt: 0,
+      auth: { type: 'bearer', bearer: { token: '{{token}}' } },
+      root: { id: 'root', kind: 'folder', name: '__root__', children: [
+        { id: 'r', name: 'Up', method: 'POST', url: 'https://ex/up', headers: [], createdAt: 0, updatedAt: 0,
+          body: { mode: 'multipart', multipart: [{ key: 'f', filePath: '/tmp/a.txt', enabled: true }, { key: 'n', value: 'x', enabled: true }] } }
+      ] }
+    };
+    const doc = JSON.parse(exportToPostmanV21(col, []));
+    assert.strictEqual(doc.auth.type, 'bearer');
+    assert.strictEqual(doc.item[0].request.body.mode, 'formdata');
+    assert.strictEqual(doc.item[0].request.body.formdata[0].type, 'file');
+    assert.strictEqual(doc.item[0].request.body.formdata[1].type, 'text');
+  });
 
   console.log('\n== response find ==');
   await require('./responseFind')(test);

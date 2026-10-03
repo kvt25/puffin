@@ -75,6 +75,76 @@ function renameKeys(env: TLEnvironment, renameMap: Map<string, string>): void {
   for (const item of plannedSecrets) item.s.key = item.key;
 }
 
+const SECRET_NAME = /(token|secret|password|passwd|authorization|api[-_]?key|credential)/i;
+
+export interface ScriptWriteResult {
+  secretWrites: { id: string; value: string }[];
+  secretDeletes: string[];
+}
+
+/**
+ * Persist pm.environment.set / unset onto one environment.
+ * Secret keys (already secret, or a new key whose name looks secret) go to SecretStorage.
+ * unset removes the shared variable name from every environment.
+ */
+export function applyScriptEnvironmentWrites(
+  environments: TLEnvironment[],
+  envId: string,
+  setVars: Record<string, string>,
+  unsetVars: string[]
+): ScriptWriteResult {
+  const env = environments.find(item => item.id === envId);
+  const secretWrites: { id: string; value: string }[] = [];
+  const secretDeletes: string[] = [];
+  if (!env) return { secretWrites, secretDeletes };
+
+  const unset = new Set((unsetVars || []).filter(key => key && !Object.prototype.hasOwnProperty.call(setVars || {}, key)));
+  if (unset.size) {
+    for (const other of environments) {
+      for (const secret of other.secretVariables || []) {
+        if (unset.has(secret.key)) secretDeletes.push(secret.id);
+      }
+      dropKeys(other, unset);
+      other.updatedAt = Date.now();
+    }
+  }
+
+  for (const [key, value] of Object.entries(setVars || {})) {
+    if (!key) continue;
+    const exists = hasKey(env, key);
+    const asSecret = exists ? isSecretKey(env, key) : SECRET_NAME.test(key);
+    if (asSecret) {
+      let entry = (env.secretVariables || []).find(secret => secret.key === key);
+      if (!entry) {
+        entry = { id: genId(), key };
+        env.secretVariables = env.secretVariables || [];
+        env.secretVariables.push(entry);
+      }
+      const row = (env.variables || []).find(variable => variable.key === key);
+      if (row) {
+        row.value = '';
+        row.isSecret = true;
+        row.enabled = row.enabled !== false;
+      } else {
+        env.variables = env.variables || [];
+        env.variables.push({ key, value: '', enabled: true, isSecret: true });
+      }
+      secretWrites.push({ id: entry.id, value: String(value) });
+    } else {
+      const row = (env.variables || []).find(variable => variable.key === key);
+      if (row) row.value = String(value);
+      else {
+        env.variables = env.variables || [];
+        env.variables.push({ key, value: String(value), enabled: true });
+      }
+    }
+  }
+
+  alignEnvironmentVariableKeys(environments);
+  env.updatedAt = Date.now();
+  return { secretWrites, secretDeletes };
+}
+
 function dropKeys(env: TLEnvironment, keys: Set<string>): void {
   if (!keys.size) return;
   env.variables = (env.variables || []).filter(v => !keys.has(v.key));

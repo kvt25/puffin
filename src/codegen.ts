@@ -13,6 +13,7 @@ export interface GeneratedCode {
 
 /** Substitute already-resolved values into the template before calling this. */
 export function generateCode(req: TLRequest, url: string, headers: Record<string, string>, bodyText: string | undefined): GeneratedCode[] {
+  if (req.body?.mode === 'multipart') return multipartCode(req, url, headers);
   const q = (s: string) => JSON.stringify(s);
   const out: GeneratedCode[] = [];
 
@@ -203,6 +204,54 @@ function csMethod(m: string): string {
     case 'HEAD': return 'Head';
     default: return m;
   }
+}
+
+function multipartCode(req: TLRequest, url: string, headers: Record<string, string>): GeneratedCode[] {
+  const q = (s: string) => JSON.stringify(s);
+  const parts = (req.body?.multipart || []).filter(part => part.enabled !== false && part.key);
+  const headerLines = Object.entries(headers).filter(([key]) => key.toLowerCase() !== 'content-type');
+  const curlParts = [`curl -X ${shellQuote(req.method)} ${shellQuote(url)}`];
+  for (const [key, value] of headerLines) curlParts.push(`  -H ${shellQuote(`${key}: ${value}`)}`);
+  for (const part of parts) {
+    const field = part.filePath ? `${part.key}=@${part.filePath}` : `${part.key}=${part.value || ''}`;
+    curlParts.push(`  -F ${shellQuote(field)}`);
+  }
+  const fetchLines = [
+    'const form = new FormData();',
+    ...parts.map(part => part.filePath
+      ? `form.append(${q(part.key)}, new Blob([/* file: ${part.filePath} */]), ${q(part.filePath.split(/[\\/]/).pop() || 'file')});`
+      : `form.append(${q(part.key)}, ${q(part.value || '')});`),
+    `const resp = await fetch(${q(url)}, {`,
+    `  method: ${q(req.method)},`,
+    ...(headerLines.length ? [`  headers: { ${headerLines.map(([k, v]) => `${JSON.stringify(k)}: ${q(v)}`).join(', ')} },`] : []),
+    '  body: form',
+    '});',
+    'console.log(resp.status, await resp.text());'
+  ];
+  const pyFiles = parts.filter(part => part.filePath).map(part => `${q(part.key)}: open(${q(part.filePath || '')}, 'rb')`).join(', ');
+  const pyData = parts.filter(part => !part.filePath).map(part => `${q(part.key)}: ${q(part.value || '')}`).join(', ');
+  const py = [
+    'import requests',
+    `resp = requests.request(${q(req.method)}, ${q(url)},`,
+    ...(headerLines.length ? [`    headers={${headerLines.map(([k, v]) => `${q(k)}: ${q(v)}`).join(', ')}},`] : []),
+    ...(pyData ? [`    data={${pyData}},`] : []),
+    ...(pyFiles ? [`    files={${pyFiles}},`] : []),
+    ')',
+    'print(resp.status_code)',
+    'print(resp.text)'
+  ];
+  const note = parts.map(part => part.filePath ? `${part.key}=@${part.filePath}` : `${part.key}=${part.value || ''}`).join(', ') || '(no fields)';
+  const comment = (lang: string) => `// multipart/form-data for ${lang}\n// fields: ${note}\n` + curlParts.join(' \\\n');
+  return [
+    { lang: 'curl', label: 'cURL', code: curlParts.join(' \\\n') },
+    { lang: 'node:axios', label: 'Node Axios', code: `const axios = require('axios');\nconst FormData = require('form-data');\nconst fs = require('fs');\nconst form = new FormData();\n${parts.map(part => part.filePath ? `form.append(${q(part.key)}, fs.createReadStream(${q(part.filePath)}));` : `form.append(${q(part.key)}, ${q(part.value || '')});`).join('\n')}\naxios({ method: ${q(req.method.toLowerCase())}, url: ${q(url)}, data: form, headers: form.getHeaders() }).then(r => console.log(r.status, r.data));` },
+    { lang: 'node:fetch', label: 'Node Fetch', code: fetchLines.join('\n') },
+    { lang: 'python:requests', label: 'Python Requests', code: py.join('\n') },
+    { lang: 'go:net-http', label: 'Go Net/http', code: comment('Go') },
+    { lang: 'java11:httpclient', label: 'Java HttpClient', code: comment('Java') },
+    { lang: 'csharp:httpclient', label: 'C# HttpClient', code: comment('C#') },
+    { lang: 'php:curl', label: 'PHP curl', code: comment('PHP') }
+  ];
 }
 
 function formatPythonDict(jsonText: string): string {

@@ -1,8 +1,10 @@
-import { TLRequest, TLFolder, isFolder } from './models';
+import { TLRequest, TLFolder, TLCollection, isFolder } from './models';
 import { SendResult, SendOptions } from './sender';
 import { dispatchRequest } from './senders';
 import { VarEngine, ResolvedVars } from './vars';
-import { runScripts } from './sandbox';
+import { runScripts, ScriptContextResult } from './sandbox';
+import { prepareRequest, varsWithInheritance } from './inherit';
+import { evaluateSavedAssertions } from './assertions';
 
 export interface RunnerItemResult {
   requestId: string;
@@ -37,6 +39,17 @@ export interface RunnerRunOptions {
   delayMs?: number;
   /** Data-driven rows (CSV/JSON); each row becomes one iteration merged into vars. Pro. */
   dataRows?: Record<string, string>[];
+  /** When set, only these request ids run. */
+  onlyRequestIds?: string[];
+  /** Collection used to inherit auth, headers, and variables. */
+  collection?: TLCollection;
+  /** Persist pm.environment.set / unset onto the active or linked environment. */
+  onScriptVars?: (
+    envId: string | undefined,
+    setVars: Record<string, string>,
+    unsetVars: string[],
+    setGlobals: Record<string, string>
+  ) => Promise<void>;
 }
 
 export class CollectionRunner {
@@ -76,6 +89,8 @@ export class CollectionRunner {
       }
     };
     flatten(root);
+    const only = runOpts.onlyRequestIds?.length ? new Set(runOpts.onlyRequestIds) : undefined;
+    const selected = only ? order.filter(req => only.has(req.id)) : order;
 
     const report: RunnerRunReport = {
       collectionName, startedAt: Date.now(), finishedAt: 0,
@@ -95,11 +110,13 @@ export class CollectionRunner {
       if (row) {
         for (const [k, v] of Object.entries(row)) sessionVars.set(k, v);
       }
-      for (let i = 0; i < order.length; i++) {
+      for (let i = 0; i < selected.length; i++) {
         if (this.aborted) break outer;
-        const req = order[i];
+        const stored = selected[i];
+        const prepared = runOpts.collection ? prepareRequest(runOpts.collection, stored) : { request: stored, inheritedVars: [] as { key: string; value: string }[] };
+        const req = prepared.request;
         const progress: RunnerProgress = {
-          index: i + 1, total: order.length, name: req.name,
+          index: i + 1, total: selected.length, name: req.name,
           iteration: iter + 1, iterationTotal: iterations
         };
         for (const fn of this.progressListeners) fn(progress);
@@ -107,14 +124,15 @@ export class CollectionRunner {
         const tItem = Date.now();
 
         // fresh per-request view over the shared session vars
-        const perReqVars: Map<string, string> = new Map(sessionVars);
+        const perReqVars = varsWithInheritance(sessionVars, prepared.inheritedVars);
         const varEngineView: VarEngine = VarEngine.withStaticMap(perReqVars);
 
         const sendOpts: SendOptions = {
           ...baseOpts,
           vars: perReqVars,
           varEngine: varEngineView,
-          signal: this.controller.signal
+          signal: this.controller.signal,
+          requestId: stored.id
         };
 
         // pre-request scripts may mutate vars
@@ -129,8 +147,9 @@ export class CollectionRunner {
               requestDraft: draft
             });
             preLogs = pre.console;
-            for (const [k, v] of Object.entries(pre.setVars)) perReqVars.set(k, v);
-            for (const [k, v] of Object.entries(pre.setGlobals)) perReqVars.set(k, v);
+            absorbVars(perReqVars, pre);
+            absorbVars(sessionVars, pre);
+            if (runOpts.onScriptVars) await runOpts.onScriptVars(resolved.env?.id, pre.setVars, pre.unsetVars, pre.setGlobals);
           } catch (e: any) {
             report.items.push({
               requestId: req.id, name: req.name,
@@ -166,16 +185,25 @@ export class CollectionRunner {
             });
             testOut = after.tests;
             testLogs = after.console;
-            for (const [k, v] of Object.entries(after.setVars)) sessionVars.set(k, v);
+            absorbVars(perReqVars, after);
+            absorbVars(sessionVars, after);
+            if (runOpts.onScriptVars) await runOpts.onScriptVars(resolved.env?.id, after.setVars, after.unsetVars, after.setGlobals);
           } catch (e: any) {
             testOut = [{ name: '(script)', pass: false, error: e.message }];
           }
         }
 
+        if (stored.assertions?.length) {
+          const extra = res.response
+            ? evaluateSavedAssertions(res.response.status, res.response.bodyText, stored.assertions)
+            : evaluateSavedAssertions(undefined, undefined, stored.assertions);
+          testOut = [...testOut, ...extra];
+        }
+
         const passed = testOut.filter(t => t.pass).length;
         const failedTests = testOut.length - passed;
         report.items.push({
-          requestId: req.id, name: req.name, result: res,
+          requestId: stored.id, name: req.name, result: res,
           tests: testOut, logs: [...preLogs, ...testLogs],
           durationMs: Date.now() - tItem,
           iteration: iter + 1, dataRowIndex: row ? iter : undefined, dataRow: row
@@ -194,6 +222,22 @@ export class CollectionRunner {
     report.totalMs = report.finishedAt - report.startedAt;
     return report;
   }
+}
+
+export function failedRequestIds(report: RunnerRunReport): string[] {
+  const ids: string[] = [];
+  for (const item of report.items) {
+    const testsFailed = (item.tests || []).some(test => !test.pass);
+    const httpFail = !(item.tests || []).length && !!item.result.response && item.result.response.status >= 400;
+    if (item.result.error || testsFailed || httpFail) ids.push(item.requestId);
+  }
+  return [...new Set(ids)];
+}
+
+function absorbVars(target: Map<string, string>, result: ScriptContextResult): void {
+  for (const key of result.unsetVars || []) target.delete(key);
+  for (const [key, value] of Object.entries(result.setVars)) target.set(key, value);
+  for (const [key, value] of Object.entries(result.setGlobals)) target.set(key, value);
 }
 
 async function draftFor(req: TLRequest, vars: Map<string, string>, engine: VarEngine) {

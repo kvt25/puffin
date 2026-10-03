@@ -10,13 +10,23 @@ export interface KV {
   enabled?: boolean;
 }
 
-export type BodyMode = 'none' | 'json' | 'text' | 'xml' | 'form' | 'binary' | 'graphql';
-export type AuthType = 'none' | 'basic' | 'bearer' | 'oauth2' | 'hawk' | 'digest' | 'ntlm';
+export type BodyMode = 'none' | 'json' | 'text' | 'xml' | 'form' | 'binary' | 'graphql' | 'multipart';
+export type AuthType = 'none' | 'inherit' | 'basic' | 'bearer' | 'oauth2' | 'hawk' | 'digest' | 'ntlm';
+
+/** One part of a multipart/form-data body. A non-empty filePath makes it a file field. */
+export interface MultipartPart {
+  key: string;
+  value?: string;
+  filePath?: string;
+  contentType?: string;
+  enabled?: boolean;
+}
 
 export interface RequestBody {
   mode: BodyMode;
   text?: string;        // json / text / xml / graphql payload
   form?: KV[];          // x-www-form-urlencoded rows
+  multipart?: MultipartPart[];
   binaryPath?: string;  // file path for binary uploads
 }
 
@@ -60,6 +70,31 @@ export interface AgentRequestLink {
   caseKey: string;
 }
 
+/** Declarative check saved on the request. A status row or a JSON Pointer check. */
+export interface RequestAssertion {
+  enabled?: boolean;
+  /** When set, the row expects this HTTP status. */
+  status?: number;
+  pointer?: string;
+  op?: 'exists' | 'type' | 'equals';
+  type?: 'string' | 'number' | 'boolean' | 'object' | 'array' | 'null';
+  value?: unknown;
+}
+
+/** Pinned response stored in the collection file. Body is capped. */
+export interface SavedExample {
+  id: string;
+  name: string;
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  body: string;
+  createdAt: number;
+}
+
+export const EXAMPLE_BODY_CAP = 64_000;
+export const EXAMPLE_MAX_COUNT = 8;
+
 export interface TLRequest {
   id: string;
   kind?: 'request';
@@ -73,6 +108,12 @@ export interface TLRequest {
   scripts?: { preRequest?: Script[]; test?: Script[] };
   /** Present after an agent draft is applied. Unknown to older builds and ignored by them. */
   agent?: AgentRequestLink;
+  /** No-code checks. Evaluated on send, in the runner, and by `puffin run`. */
+  assertions?: RequestAssertion[];
+  /** Named responses pinned from the editor. */
+  examples?: SavedExample[];
+  /** Skip TLS verification for this request (cURL -k / --insecure). */
+  insecure?: boolean;
   /** Transport protocol. Undefined = 'http' (backward compatible). Non-HTTP is Pro. */
   protocol?: Protocol;
   ws?: WebSocketConfig;
@@ -131,6 +172,9 @@ export interface TLFolder {
   kind: 'folder';
   name: string;
   children: Node[];
+  auth?: AuthConfig;
+  headers?: KV[];
+  variables?: KV[];
 }
 
 export type Node = TLFolder | TLRequest;
@@ -145,6 +189,10 @@ export interface TLCollection {
   description?: string;
   root: TLFolder;
   envIds: string[];
+  /** Inherited by requests whose auth type is `inherit`. */
+  auth?: AuthConfig;
+  headers?: KV[];
+  variables?: KV[];
   createdAt: number;
   updatedAt: number;
 }

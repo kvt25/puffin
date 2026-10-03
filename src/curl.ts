@@ -4,19 +4,21 @@
 // --compressed, -k, -L and URL argument. Single/double quotes handled.
 
 import * as fs from 'fs';
-import { HttpMethod, KV, RequestBody, AuthConfig, BodyMode, TLRequest } from './models';
+import { HttpMethod, KV, RequestBody, AuthConfig, BodyMode, TLRequest, MultipartPart } from './models';
 
 export function parseCurl(cmd: string): {
   method: HttpMethod; url: string; headers: KV[]; body: RequestBody; auth: AuthConfig;
+  insecure?: boolean;
 } {
   const toks = tokenize(cmd);
   let method: HttpMethod | undefined;
   const headers: KV[] = [];
   const formParts: KV[] = [];
+  const multipartParts: MultipartPart[] = [];
   const dataParts: string[] = [];
   let url = '';
   let user: string | undefined;
-  let authTypeSet = false;
+  let insecure = false;
 
   const isDataFlag = (f: string) =>
     f === '-d' || f === '--data' || f === '--data-raw' || f === '--data-ascii' ||
@@ -51,20 +53,19 @@ export function parseCurl(cmd: string): {
         if (eq > 0) {
           const k = v.slice(0, eq);
           let val = v.slice(eq + 1);
-          let fileRef = false;
-          if (val.startsWith('@')) { fileRef = true; val = val.slice(1); }
-          formParts.push({ key: k, value: val, enabled: true });
+          if (val.startsWith('@')) multipartParts.push({ key: k, filePath: val.slice(1), enabled: true });
+          else multipartParts.push({ key: k, value: val, enabled: true });
         }
       }
       if (!method) method = 'POST';
       continue;
     }
-    if (t === '-u' || t === '--user') { user = next(); authTypeSet = true; continue; }
+    if (t === '-u' || t === '--user') { user = next(); continue; }
     if (t === '-A' || t === '--user-agent') { headers.push({ key: 'User-Agent', value: next() || '', enabled: true }); continue; }
     if (t === '-e' || t === '--referer') { headers.push({ key: 'Referer', value: next() || '', enabled: true }); continue; }
     if (t === '-b' || t === '--cookie') { headers.push({ key: 'Cookie', value: next() || '', enabled: true }); continue; }
     if (t === '-L' || t === '--location') { continue; }
-    if (t === '-k' || t === '--insecure') { continue; }
+    if (t === '-k' || t === '--insecure') { insecure = true; continue; }
     if (t === '--compressed') { continue; }
     if (t.startsWith('http://') || t.startsWith('https://')) { url = t; continue; }
     // tolerate scheme-less URLs
@@ -72,10 +73,12 @@ export function parseCurl(cmd: string): {
   }
 
   if (!url) throw new Error('No URL found in the cURL command');
-  if (!method) method = dataParts.length || formParts.length ? 'POST' : 'GET';
+  if (!method) method = dataParts.length || formParts.length || multipartParts.length ? 'POST' : 'GET';
 
   let body: RequestBody = { mode: 'none' };
-  if (formParts.length) {
+  if (multipartParts.length) {
+    body = { mode: 'multipart', multipart: multipartParts };
+  } else if (formParts.length) {
     body = { mode: 'form', form: formParts };
   } else if (dataParts.length) {
     const text = dataParts.join('&');
@@ -89,7 +92,7 @@ export function parseCurl(cmd: string): {
     const pass = idx >= 0 ? user.slice(idx + 1) : '';
     auth.type = 'basic'; auth.basic = { username: uname, password: pass };
   }
-  return { method, url, headers, body, auth };
+  return { method, url, headers, body, auth, ...(insecure ? { insecure: true } : {}) };
 }
 
 function pushHeader(list: KV[], raw?: string): void {
@@ -192,6 +195,15 @@ export function requestToCurl(req: TLRequest, sub: (s: string) => string = s => 
   if (mode === 'form') {
     const encoded = new URLSearchParams(enabled(req.body?.form).map((r): [string, string] => [r.key, r.value])).toString();
     if (encoded) data = ['--data-raw', shellQuote(encoded)];
+  } else if (mode === 'multipart') {
+    const flags: string[] = [];
+    for (const part of req.body?.multipart || []) {
+      if (part.enabled === false || !part.key) continue;
+      const key = sub(part.key);
+      if (part.filePath) flags.push('-F', shellQuote(`${key}=@${sub(part.filePath)}`));
+      else flags.push('-F', shellQuote(`${key}=${sub(part.value || '')}`));
+    }
+    data = flags;
   } else if (mode === 'binary') {
     const p = sub(req.body?.binaryPath || '');
     if (p) data = ['--data-binary', shellQuote('@' + p)];
@@ -233,6 +245,7 @@ export function requestToCurl(req: TLRequest, sub: (s: string) => string = s => 
 
   const method = (req.method || 'GET').toUpperCase();
   const first = ['curl'];
+  if (req.insecure) first.push('-k');
   if (method === 'HEAD') first.push('--head');
   else if (!(method === 'GET' && !data.length) && !(method === 'POST' && data.length)) first.push('-X', shellQuote(method));
   first.push(shellQuote(url));

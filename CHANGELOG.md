@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- OAuth 2 sends `Authorization: Bearer` from a token cached in Secret Storage for that request, and refreshes it with `refreshTokenUrl` when the access token expires
+- `pm.environment.set` writes are saved on the active or linked environment. Secret keys stay in Secret Storage. `pm.environment.unset` removes the key
+- Agent context and `puffin_listRequests` list request ids, names, methods, folder paths, unresolved URL templates, header names, and environment variable names with a secret flag. Values, bodies, and history stay out
+- The request editor previews resolved URLs and headers and shows how many `{{variables}}` are still undefined. The environment label tracks the active environment
+- TLS: `puffin.strictSSL`, `puffin.insecureHosts`, an optional CA file, and optional client certificate plus key. The key passphrase is stored in Secret Storage. cURL `-k` / `--insecure` is imported
+- Run a folder from the sidebar, re-run only the failed requests from the report, and pass `--folder` to `puffin run`
+- Agent checks are saved as no-code `assertions` and run on send, in the collection runner, and in `puffin run`. The review panel edits those checks
+- Multipart form bodies, including file fields, through the editor, sender, cURL, code generation, and Postman export
+- Collections and folders can define auth, headers, and variables. A request set to Inherit from parent uses the nearest ancestor
+- Pin a response as a named example and diff it with the latest response. OpenAPI export includes those examples
+- Export and import `.http` / `.rest` files with `{{vars}}` preserved. A Send in Puffin CodeLens opens the result in the request panel
+
 ## 1.0.0
 
 First Marketplace release of Puffin, a local-first REST client for VS Code.

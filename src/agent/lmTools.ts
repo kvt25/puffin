@@ -38,6 +38,10 @@ export function registerAgentTools(bridge: AgentBridge): vscode.Disposable {
   return vscode.Disposable.from(
     vscode.lm.registerTool('puffin_getCapabilities', tool('Checking Puffin capabilities', () => bridge.capabilities())),
     vscode.lm.registerTool('puffin_getContext', tool('Reading Puffin context', () => bridge.context())),
+    vscode.lm.registerTool('puffin_listRequests', tool(
+      'Listing Puffin requests',
+      (input: { collectionId?: string }) => bridge.listRequests(input?.collectionId)
+    )),
     vscode.lm.registerTool('puffin_stageDraft', tool(
       'Staging a Puffin draft',
       (input: { bundle?: unknown }) => bridge.stageDraft(input?.bundle)

@@ -144,7 +144,7 @@ function render(state) {
     const headers = el('textarea', { 'data-case': item.caseKey, 'data-field': 'headersText' }, [item.headersText || '']);
     const query = el('textarea', { 'data-case': item.caseKey, 'data-field': 'queryText' }, [item.queryText || '']);
     const bodyMode = el('select', { 'data-case': item.caseKey, 'data-field': 'bodyMode' });
-    ['none', 'json', 'text', 'xml', 'form', 'graphql'].forEach(function (m) {
+    ['none', 'json', 'text', 'xml', 'form', 'graphql', 'multipart'].forEach(function (m) {
       const opt = el('option', { value: m }, [m]);
       if (m === item.bodyMode) opt.setAttribute('selected', 'selected');
       bodyMode.append(opt);
@@ -157,7 +157,12 @@ function render(state) {
       auth.append(opt);
     });
     const expected = el('input', { type: 'text', value: item.expectedStatus || '', 'data-case': item.caseKey, 'data-field': 'expectedStatus' });
-    [name, method, url, headers, query, bodyMode, body, auth, expected].forEach(function (control) {
+    const checks = el('textarea', {
+      'data-case': item.caseKey,
+      'data-field': 'checksText',
+      placeholder: 'exists /id\ntype /name string\nequals /n 1'
+    }, [item.checksText || '']);
+    [name, method, url, headers, query, bodyMode, body, auth, expected, checks].forEach(function (control) {
       control.addEventListener('change', function () { postCase(item.caseKey); });
       control.addEventListener('input', function () { postCase(item.caseKey); });
     });
@@ -170,10 +175,8 @@ function render(state) {
     box.append(field('Body', body));
     box.append(field('Auth reference', auth));
     box.append(field('Expected status', expected));
+    box.append(field('Checks', checks));
     if (item.notes) box.append(el('p', {}, [item.notes]));
-    if (item.checks && item.checks.length) {
-      box.append(el('p', { class: 'muted' }, ['Checks: ' + item.checks.map(function (c) { return c.op + ' ' + c.pointer; }).join(', ')]));
-    }
     const curl = (state.curls || []).find(function (c) { return c.caseKey === item.caseKey; });
     if (curl) {
       box.append(el('pre', { class: 'curl' }, [curl.command]));
@@ -223,7 +226,8 @@ function postCase(caseKey) {
       bodyMode: read('bodyMode'),
       bodyText: read('bodyText'),
       authRef: read('authRef'),
-      expectedStatus: read('expectedStatus')
+      expectedStatus: read('expectedStatus'),
+      checksText: read('checksText')
     }
   });
 }

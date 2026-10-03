@@ -1,14 +1,18 @@
 import * as vscode from 'vscode';
-import { RunnerRunReport } from './runner';
+import { RunnerRunReport, failedRequestIds } from './runner';
 import { UI_CSS } from './uiTheme';
 
-export function showRunnerReport(report: RunnerRunReport, onRerun: () => void): void {
+export function showRunnerReport(report: RunnerRunReport, onRerunFailed?: (ids: string[]) => void): void {
+  const failedIds = failedRequestIds(report);
   const panel = vscode.window.createWebviewPanel(
     'puffin.runnerReport',
     `Runner · ${report.collectionName}`,
     vscode.ViewColumn.One,
     { enableScripts: true }
   );
+  panel.webview.onDidReceiveMessage(message => {
+    if (message?.type === 'rerun-failed' && Array.isArray(message.ids)) onRerunFailed?.(message.ids.map(String));
+  });
 
   const totalTests = report.passed + report.failed;
 
@@ -47,7 +51,7 @@ ${UI_CSS}
   <div>${report.errors ? `<span class="err">${report.errors} request error(s)</span>` : 'no request errors'}</div>
   <div>total ${(report.totalMs / 1000).toFixed(2)}s</div>
   <div style="flex:1"></div>
-  <div><button onclick="document.getElementById('rerun-msg').textContent='Use the Run Collection action on the collection to run again.'">Re-run</button></div>
+  ${failedIds.length ? `<div><button id="rerun-failed" type="button">Re-run failed (${failedIds.length})</button></div>` : ''}
 </div>
 
 <table>
@@ -79,7 +83,10 @@ ${UI_CSS}
   </tbody>
 </table>
 <script>
-  window.addEventListener('message', e => { if (e.data && e.data.type === 'rerun-note') location.reload(); });
+  const vscode = acquireVsCodeApi();
+  const failed = ${JSON.stringify(failedIds)};
+  const btn = document.getElementById('rerun-failed');
+  if (btn) btn.addEventListener('click', () => vscode.postMessage({ type: 'rerun-failed', ids: failed }));
 </script>
 </body>
 </html>`;

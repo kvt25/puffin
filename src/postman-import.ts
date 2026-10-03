@@ -1,4 +1,4 @@
-import { TLRequest, TLFolder, TLCollection, TLEnvironment } from './models';
+import { AuthConfig, TLRequest, TLFolder, TLCollection, TLEnvironment, KV } from './models';
 
 // Postman Collection v2.1 export. Import from Postman is not a Puffin entry point.
 
@@ -14,18 +14,31 @@ export function exportToPostmanV21(col: TLCollection, allEnvironments: TLEnviron
     item: items
   };
   const linkedEnvs = allEnvironments.filter(e => col.envIds.includes(e.id));
-  if (linkedEnvs.length) {
-    doc.variable = linkedEnvs.flatMap(e => e.variables.map(v => ({
+  const variables = [
+    ...(col.variables || []).map(v => ({ key: v.key, value: v.value, enabled: v.enabled !== false, type: 'default' })),
+    ...linkedEnvs.flatMap(e => e.variables.map(v => ({
       key: v.key, value: v.value, enabled: v.enabled !== false, type: v.isSecret ? 'secret' : 'default'
-    })));
-  }
+    })))
+  ];
+  if (variables.length) doc.variable = variables;
+  const auth = authToPostman(col.auth);
+  if (auth) doc.auth = auth;
+  if (col.headers?.length) doc.header = headersToPostman(col.headers);
   return JSON.stringify(doc, null, 2);
 }
 
 function folderToPostman(f: TLFolder): any[] {
   return f.children.map(ch => {
     if ((ch as TLFolder).children) {
-      return { name: ch.name, item: folderToPostman(ch as TLFolder) };
+      const folder = ch as TLFolder;
+      const item: any = { name: folder.name, item: folderToPostman(folder) };
+      const auth = authToPostman(folder.auth);
+      if (auth) item.auth = auth;
+      if (folder.headers?.length) item.header = headersToPostman(folder.headers);
+      if (folder.variables?.length) {
+        item.variable = folder.variables.map(v => ({ key: v.key, value: v.value, enabled: v.enabled !== false }));
+      }
+      return item;
     }
     const r = ch as TLRequest;
     const url: any = { raw: r.url };
@@ -51,6 +64,13 @@ function folderToPostman(f: TLFolder): any[] {
           mode: 'urlencoded',
           urlencoded: (r.body.form || []).map(kv => ({ key: kv.key, value: kv.value, disabled: kv.enabled === false }))
         };
+      } else if (r.body.mode === 'multipart') {
+        req.request.body = {
+          mode: 'formdata',
+          formdata: (r.body.multipart || []).map(part => part.filePath
+            ? { key: part.key, type: 'file', src: part.filePath, disabled: part.enabled === false }
+            : { key: part.key, type: 'text', value: part.value ?? '', disabled: part.enabled === false })
+        };
       } else if (r.body.mode === 'binary') {
         req.request.body = { mode: 'file', file: { src: r.body.binaryPath || '' } };
       } else if (r.body.mode === 'graphql') {
@@ -66,6 +86,46 @@ function folderToPostman(f: TLFolder): any[] {
       if (r.scripts.preRequest?.length) req.event.push({ listen: 'prerequest', script: { type: 'text/javascript', exec: r.scripts.preRequest.map(s => s.code.split('\n')).flat() } });
       if (r.scripts.test?.length) req.event.push({ listen: 'test', script: { type: 'text/javascript', exec: r.scripts.test.map(s => s.code.split('\n')).flat() } });
     }
+    const auth = authToPostman(r.auth);
+    if (auth) req.request.auth = auth;
     return req;
   });
+}
+
+function headersToPostman(headers: KV[]): any[] {
+  return headers.map(h => ({ key: h.key, value: h.value, disabled: h.enabled === false }));
+}
+
+function authToPostman(auth?: AuthConfig): any | undefined {
+  if (!auth || auth.type === 'none' || auth.type === 'inherit') return undefined;
+  if (auth.type === 'bearer') {
+    return { type: 'bearer', bearer: [{ key: 'token', value: auth.bearer?.token || '', type: 'string' }] };
+  }
+  if (auth.type === 'basic') {
+    return {
+      type: 'basic',
+      basic: [
+        { key: 'username', value: auth.basic?.username || '', type: 'string' },
+        { key: 'password', value: auth.basic?.password || '', type: 'string' }
+      ]
+    };
+  }
+  if (auth.type === 'oauth2' && auth.oauth2) {
+    const o = auth.oauth2;
+    return {
+      type: 'oauth2',
+      oauth2: [
+        { key: 'grant_type', value: o.grantType, type: 'string' },
+        { key: 'accessTokenUrl', value: o.accessTokenUrl, type: 'string' },
+        { key: 'refreshTokenUrl', value: o.refreshTokenUrl || '', type: 'string' },
+        { key: 'authUrl', value: o.authorizationUrl || '', type: 'string' },
+        { key: 'clientId', value: o.clientId || '', type: 'string' },
+        { key: 'clientSecret', value: o.clientSecret || '', type: 'string' },
+        { key: 'scope', value: o.scope || '', type: 'string' },
+        { key: 'username', value: o.username || '', type: 'string' },
+        { key: 'password', value: o.password || '', type: 'string' }
+      ]
+    };
+  }
+  return { type: auth.type };
 }

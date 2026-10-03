@@ -7,10 +7,12 @@ import { findLiteralMatches, highlightWindow, nearestMatchIndex, RESPONSE_FIND_A
 export interface RequestPanelCallbacks {
   onSave(req: TLRequest): Promise<void>;
   onSend(req: TLRequest): void;
-  onGetOAuth2Token(oauth2: any): Promise<string | null>;
+  onGetOAuth2Token(oauth2: any, requestId: string): Promise<{ ok: boolean; error?: string } | string | null>;
   onPickBinaryFile(): Promise<string | undefined>;
   activeEnvName(): string;
   resolvePreviewVars(text: string): Promise<string>;
+  onSaveExample?(requestId: string, name: string, payload: { status: number; statusText: string; headers: Record<string, string>; body: string }): Promise<any[] | undefined>;
+  onDiffExample?(requestId: string, exampleId: string, current: string): Promise<void>;
 }
 
 interface PanelSet { panel: vscode.WebviewPanel; req: TLRequest; callbacks: RequestPanelCallbacks; ready: boolean; pending: any[]; }
@@ -34,6 +36,8 @@ export class RequestPanelManager {
   async show(req: TLRequest, callbacks: RequestPanelCallbacks): Promise<void> {
     const existing = this.panels.get(req.id);
     if (existing) {
+      existing.callbacks = callbacks;
+      existing.req = req;
       existing.panel.reveal(vscode.ViewColumn.One);
       await this.postRequest(existing.panel, req);
       return;
@@ -83,10 +87,33 @@ export class RequestPanelManager {
         }
         case 'get-oauth2-token': {
           try {
-            const token = await callbacks.onGetOAuth2Token(m.oauth2);
-            await panel.webview.postMessage({ type: 'token', token: token || '(failed)' });
+            const token = await callbacks.onGetOAuth2Token(m.oauth2, cur.req.id);
+            const ok = !!token && typeof token === 'object' ? token.ok !== false : !!token;
+            const error = token && typeof token === 'object' ? token.error : undefined;
+            await panel.webview.postMessage({ type: 'token', ok, error });
           } catch (e: any) {
-            await panel.webview.postMessage({ type: 'token', token: `Error: ${e.message}` });
+            await panel.webview.postMessage({ type: 'token', ok: false, error: e.message });
+          }
+          break;
+        }
+        case 'save-example': {
+          const name = await vscode.window.showInputBox({ prompt: 'Example name', value: 'example' });
+          if (!name?.trim() || !cur.callbacks.onSaveExample) break;
+          const examples = await cur.callbacks.onSaveExample(cur.req.id, name.trim(), {
+            status: Number(m.status) || 0,
+            statusText: String(m.statusText || ''),
+            headers: m.headers && typeof m.headers === 'object' ? m.headers : {},
+            body: String(m.body || '')
+          });
+          if (examples) {
+            cur.req.examples = examples;
+            await panel.webview.postMessage({ type: 'examples', examples });
+          }
+          break;
+        }
+        case 'diff-example': {
+          if (cur.callbacks.onDiffExample) {
+            await cur.callbacks.onDiffExample(cur.req.id, String(m.exampleId || ''), String(m.current || ''));
           }
           break;
         }
@@ -96,8 +123,8 @@ export class RequestPanelManager {
           break;
         }
         case 'resolve-vars': {
-          const resolved = await callbacks.resolvePreviewVars(String(m.text || ''));
-          await panel.webview.postMessage({ type: 'vars-resolved', original: m.text, resolved });
+          const resolved = await cur.callbacks.resolvePreviewVars(String(m.text || ''));
+          await panel.webview.postMessage({ type: 'vars-resolved', id: m.id, original: m.text, resolved });
           break;
         }
         case 'set-layout': {
@@ -208,7 +235,9 @@ export class RequestPanelManager {
     };
   }
 
-  private envLabel(_req: TLRequest): string { return ''; }
+  private envLabel(req: TLRequest): string {
+    return this.panels.get(req.id)?.callbacks.activeEnvName() || '';
+  }
 
   private renderHtml(webview: vscode.Webview): string {
     const nonce = genId();
@@ -518,6 +547,9 @@ ${UI_CSS}
     font-family: var(--vscode-editor-font-family, monospace); font-size:12.5px;
     white-space:pre-wrap; word-break:break-all; border-radius: var(--tl-radius);
   }
+  .url-preview { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; opacity: .8; min-height: 1.1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .var-bad { color: var(--vscode-errorForeground, #f14c4c); font-weight: 650; }
+  #undef-hint { margin-left: 8px; color: var(--vscode-errorForeground, #f14c4c); font-size: 12px; }
   .test-results { margin-top:8px; }
   .test-line { padding:3px 0; font-size:13px; }
   .pass::before { content:'✓ '; color: var(--vscode-testing-iconPassed, #3fb950); }
@@ -548,6 +580,7 @@ ${UI_CSS}
   <input type="text" id="url" placeholder="https://api.example.com/path?key={{apiKey}}" spellcheck="false">
   <button id="saveBtn" class="ghost" disabled>Save</button>
   <button id="send">Send</button>
+  <span id="undef-hint"></span>
   </div>
   <div class="layout-switch" role="radiogroup" aria-label="Response position">
     <button type="button" class="layout-opt${layout === 'bottom' ? ' active' : ''}" data-layout="bottom" aria-pressed="${layout === 'bottom' ? 'true' : 'false'}" title="Response below">Bottom</button>
@@ -557,6 +590,7 @@ ${UI_CSS}
 <div class="row muted" style="margin-top:6px">
   <span id="env-label"></span>
   <span id="dirty-hint"></span>
+  <span id="url-preview" class="url-preview"></span>
 </div>
 </div>
 
@@ -601,6 +635,7 @@ ${UI_CSS}
       <option value="text">Text</option>
       <option value="xml">XML</option>
       <option value="form">Form URL Encoded</option>
+      <option value="multipart">Multipart Form</option>
       <option value="binary">Binary File</option>
       <option value="graphql">GraphQL</option>
     </select>
@@ -618,6 +653,11 @@ ${UI_CSS}
   <div id="body-form-wrap" class="body-editor hidden">
     <table class="kv" id="form-table"><tbody></tbody></table>
     <div class="row" style="margin-top:6px"><button class="secondary add-kv" data-target="form">Add Field</button></div>
+  </div>
+  <div id="body-multipart-wrap" class="body-editor hidden">
+    <table class="kv" id="mp-table"><tbody></tbody></table>
+    <div class="row" style="margin-top:6px"><button class="secondary add-kv" data-target="mp">Add Field</button></div>
+    <p class="muted">A file path makes the row a file field. Leave it empty for text.</p>
   </div>
   <div id="body-binary-wrap" class="body-editor hidden row">
     <input type="text" id="binary-path" placeholder="/absolute/path/to/file" style="flex:1">
@@ -676,6 +716,7 @@ ${UI_CSS}
   <div class="row" style="margin-bottom:8px">
     <select id="auth-type">
       <option value="none">No Auth</option>
+      <option value="inherit">Inherit from parent</option>
       <option value="basic">Basic Auth</option>
       <option value="bearer">Bearer Token</option>
       <option value="oauth2">OAuth 2</option>
@@ -706,6 +747,7 @@ ${UI_CSS}
       </select><br>
       <label>Auth URL</label><input type="text" id="oa-auth-url"><br>
       <label>Token URL</label><input type="text" id="oa-token-url"><br>
+      <label>Refresh URL</label><input type="text" id="oa-refresh-url" placeholder="defaults to the token URL"><br>
       <label>Client ID</label><input type="text" id="oa-client-id"><br>
       <label>Client Secret</label>
       <div class="pw-field">
@@ -759,6 +801,9 @@ ${UI_CSS}
   <textarea id="script-pre" class="code" spellcheck="false" placeholder="// pm.environment.set('ts', Date.now());"></textarea>
   <h3>Tests <span class="muted">(pm.response / pm.expect available)</span></h3>
   <textarea id="script-test" class="code" spellcheck="false" placeholder="pm.test('status is 200', () => pm.response.to.have.status(200));"></textarea>
+  <h3>Assertions <span class="muted">(saved checks — status, or JSON Pointer exists / type / equals)</span></h3>
+  <table class="kv" id="assert-table"><tbody></tbody></table>
+  <div class="row" style="margin-top:6px"><button type="button" class="secondary" id="add-assert">Add assertion</button></div>
 </div>
 </div>
 
@@ -800,6 +845,9 @@ ${UI_CSS}
           <button type="button" class="ghost find-nav" id="resp-find-prev" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.4 7.6 6 4l3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button type="button" class="ghost find-nav" id="resp-find-next" title="Next match (Enter)" aria-label="Next match" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.4 4.4 6 8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
+        <button type="button" class="ghost" id="save-example" title="Pin this response on the request">Save example</button>
+        <select id="example-pick" title="Saved example"></select>
+        <button type="button" class="ghost" id="diff-example" title="Diff the response with a saved example">Diff</button>
         <button type="button" class="ghost" id="resp-copy" title="Copy this response view. Triple-click the body to copy.">Copy</button>
       </div>
     </div>
@@ -876,6 +924,124 @@ ${UI_CSS}
       enabled: tr.querySelector('.kv-on').checked
     })).filter(r => r.key.trim() !== '');
   }
+  function addMultipartRow(row) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td class="on"><input type="checkbox" class="kv-on" checked></td>'
+      + '<td class="k"><input type="text" class="kv-key" placeholder="name"></td>'
+      + '<td class="v"><input type="text" class="kv-val" placeholder="text value"></td>'
+      + '<td class="v"><input type="text" class="mp-file" placeholder="file path"></td>'
+      + '<td><button type="button" class="ghost mp-browse">File</button></td>'
+      + '<td><button type="button" class="del ghost">✕</button></td>';
+    tr.querySelector('.kv-key').value = row.key || '';
+    tr.querySelector('.kv-val').value = row.value || '';
+    tr.querySelector('.mp-file').value = row.filePath || '';
+    tr.querySelector('.kv-on').checked = row.enabled !== false;
+    tr.querySelector('.del').onclick = () => { tr.remove(); markDirty(); };
+    tr.querySelector('.mp-browse').onclick = () => { pendingFileTarget = tr.querySelector('.mp-file'); vscode.postMessage({ type: 'pick-file' }); };
+    for (const inp of tr.querySelectorAll('input')) inp.addEventListener('input', markDirty);
+    kvHost('mp-table').appendChild(tr);
+  }
+  function loadMultipart(rows) {
+    kvHost('mp-table').innerHTML = '';
+    for (const row of rows) addMultipartRow(row);
+  }
+  function readMultipart() {
+    return Array.from(kvHost('mp-table').querySelectorAll('tr')).map(tr => ({
+      key: tr.querySelector('.kv-key').value,
+      value: tr.querySelector('.kv-val').value,
+      filePath: tr.querySelector('.mp-file').value,
+      enabled: tr.querySelector('.kv-on').checked
+    })).filter(r => r.key.trim() !== '');
+  }
+  function addAssertionRow(row) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td class="on"><input type="checkbox" class="kv-on" checked></td>'
+      + '<td><select class="as-op"><option value="status">status</option><option value="exists">exists</option><option value="type">type</option><option value="equals">equals</option></select></td>'
+      + '<td class="k"><input type="text" class="as-target" placeholder="200 or /pointer"></td>'
+      + '<td class="v"><input type="text" class="as-extra" placeholder="type or expected value"></td>'
+      + '<td><button type="button" class="del ghost">✕</button></td>';
+    const op = row.status != null && !row.op ? 'status' : (row.op || 'status');
+    tr.querySelector('.as-op').value = op;
+    tr.querySelector('.as-target').value = op === 'status' ? (row.status != null ? String(row.status) : '') : (row.pointer || '');
+    tr.querySelector('.as-extra').value = op === 'type' ? (row.type || '') : (row.value != null ? (typeof row.value === 'string' ? row.value : JSON.stringify(row.value)) : '');
+    tr.querySelector('.kv-on').checked = row.enabled !== false;
+    tr.querySelector('.del').onclick = () => { tr.remove(); markDirty(); };
+    for (const inp of tr.querySelectorAll('input, select')) inp.addEventListener('input', markDirty);
+    kvHost('assert-table').appendChild(tr);
+  }
+  function loadAssertions(rows) {
+    kvHost('assert-table').innerHTML = '';
+    for (const row of rows) addAssertionRow(row);
+  }
+  function readAssertions() {
+    return Array.from(kvHost('assert-table').querySelectorAll('tr')).map(tr => {
+      const op = tr.querySelector('.as-op').value;
+      const target = tr.querySelector('.as-target').value.trim();
+      const extra = tr.querySelector('.as-extra').value;
+      const enabled = tr.querySelector('.kv-on').checked;
+      if (op === 'status') {
+        const status = Number(target);
+        return Number.isInteger(status) ? { enabled, status } : null;
+      }
+      if (!target) return null;
+      const row = { enabled, op, pointer: target.startsWith('/') ? target : '/' + target };
+      if (op === 'type') row.type = extra.trim() || 'string';
+      if (op === 'equals') {
+        const text = extra.trim();
+        try { row.value = JSON.parse(text); } catch { row.value = text; }
+      }
+      return row;
+    }).filter(Boolean);
+  }
+  function fillExamples(examples) {
+    const sel = $('example-pick');
+    if (!sel) return;
+    sel.innerHTML = '';
+    for (const example of examples || []) {
+      const opt = document.createElement('option');
+      opt.value = example.id;
+      opt.textContent = example.name + ' (' + example.status + ')';
+      sel.appendChild(opt);
+    }
+  }
+  let varTimer = 0;
+  let headerResolved = '';
+  let urlResolved = '';
+  function scheduleVarPreview() {
+    clearTimeout(varTimer);
+    varTimer = setTimeout(() => {
+      vscode.postMessage({ type: 'resolve-vars', id: 'url', text: $('url').value });
+      const headers = readKv('h-table').map(h => h.key + ': ' + h.value).join('\\n');
+      vscode.postMessage({ type: 'resolve-vars', id: 'headers', text: headers });
+    }, 180);
+  }
+  function unknownCount(text) {
+    const found = String(text || '').match(/\\{\\{\\s*[\\w.$-]+\\s*\\}\\}/g) || [];
+    return new Set(found).size;
+  }
+  function applyVarPreview(id, resolved) {
+    if (id === 'url') {
+      urlResolved = resolved || '';
+      const preview = $('url-preview');
+      const raw = String(resolved || '');
+      const re = /\\{\\{\\s*[\\w.$-]+\\s*\\}\\}/g;
+      let html = '';
+      let last = 0;
+      let match;
+      while ((match = re.exec(raw))) {
+        html += esc(raw.slice(last, match.index));
+        html += '<span class="var-bad">' + esc(match[0]) + '</span>';
+        last = match.index + match[0].length;
+      }
+      html += esc(raw.slice(last));
+      preview.innerHTML = html === esc(raw) && raw === $('url').value ? '' : html;
+    } else if (id === 'headers') {
+      headerResolved = resolved || '';
+    }
+    const n = unknownCount(urlResolved) + unknownCount(headerResolved);
+    $('undef-hint').textContent = n ? (n + ' undefined variable' + (n === 1 ? '' : 's')) : '';
+  }
+  let pendingFileTarget = null;
   function updateTabCounts() {
     const nq = readKv('qp-table').length;
     const nh = readKv('h-table').length;
@@ -896,8 +1062,11 @@ ${UI_CSS}
         mode,
         text: ['json','text','xml','graphql'].includes(mode) ? readBodyText(mode) : undefined,
         form: mode === 'form' ? readKv('form-table') : undefined,
+        multipart: mode === 'multipart' ? readMultipart() : undefined,
         binaryPath: mode === 'binary' ? $('binary-path').value : undefined
       },
+      assertions: readAssertions(),
+      insecure: !!(currentRequest && currentRequest.insecure),
       auth: collectAuth(),
       ws: collectWs(),
       sse: collectSse(),
@@ -912,7 +1081,7 @@ ${UI_CSS}
   }
   function collectAuth() {
     const t = $('auth-type').value;
-    if (t === 'none') return { type: 'none' };
+    if (t === 'none' || t === 'inherit') return { type: t };
     if (t === 'basic') return { type: 'basic', basic: { username: $('auth-basic-user').value, password: $('auth-basic-pass').value } };
     if (t === 'bearer') return { type: 'bearer', bearer: { token: $('auth-bearer-token').value } };
     if (t === 'hawk') return { type: 'hawk', hawk: { authId: $('hawk-id').value, authKey: $('hawk-key').value, algorithm: $('hawk-alg') ? $('hawk-alg').value : 'sha256', user: $('hawk-user').value } };
@@ -924,13 +1093,13 @@ ${UI_CSS}
         grantType: $('oa-grant').value,
         authorizationUrl: $('oa-auth-url').value,
         accessTokenUrl: $('oa-token-url').value,
+        refreshTokenUrl: $('oa-refresh-url').value,
         clientId: $('oa-client-id').value,
         clientSecret: $('oa-client-secret').value,
         scope: $('oa-scope').value,
         username: $('oa-username').value,
         password: $('oa-password').value
-      },
-      savedToken: window.__lastToken || ''
+      }
     };
     return { type: 'none' };
   }
@@ -1026,6 +1195,7 @@ ${UI_CSS}
   }));
   document.querySelectorAll('.add-kv').forEach(b => b.addEventListener('click', () => {
     const t = b.dataset.target;
+    if (t === 'mp') { addMultipartRow({ key: '', value: '' }); markDirty(); return; }
     const target = t === 'qp' ? 'qp-table' : t === 'h' ? 'h-table' : t === 'grpc-meta' ? 'grpc-meta-table' : 'form-table';
     kvRowInto(target);
     markDirty();
@@ -1034,7 +1204,7 @@ ${UI_CSS}
 
   $('method').addEventListener('change', markDirty);
   $('protocol').addEventListener('change', () => { syncProtocolEditors(); markDirty(); });
-  $('url').addEventListener('input', markDirty);
+  $('url').addEventListener('input', () => { markDirty(); scheduleVarPreview(); });
   ['body-mode','auth-type'].forEach(id => $(id).addEventListener('change', markDirty));
   $('body-mode').addEventListener('change', syncBodyEditors);
   $('auth-type').addEventListener('change', syncAuthEditors);
@@ -1082,6 +1252,19 @@ ${UI_CSS}
     $('token-status').textContent = 'Requesting token…';
     vscode.postMessage({ type: 'get-oauth2-token', oauth2: collect().auth.oauth2 });
   });
+  $('add-assert').addEventListener('click', () => { addAssertionRow({ op: 'status', status: 200 }); markDirty(); });
+  $('save-example').addEventListener('click', () => {
+    if (!lastResponse || !lastResponse.response) return;
+    const r = lastResponse.response;
+    vscode.postMessage({ type: 'save-example', status: r.status, statusText: r.statusText, headers: r.headers, body: r.bodyText });
+  });
+  $('diff-example').addEventListener('click', () => {
+    const id = $('example-pick').value;
+    if (!id || !lastResponse || !lastResponse.response) return;
+    const r = lastResponse.response;
+    const headerText = Object.entries(r.headers || {}).map(([k, v]) => k + ': ' + v).join('\\n');
+    vscode.postMessage({ type: 'diff-example', exampleId: id, current: 'HTTP ' + r.status + ' ' + (r.statusText || '') + '\\n' + headerText + '\\n\\n' + (r.bodyText || '') });
+  });
 
   const BODY_TEXT_IDS = { json: 'body-json', text: 'body-text', xml: 'body-xml', graphql: 'body-graphql' };
   let lastBodyMode = 'none';
@@ -1099,6 +1282,7 @@ ${UI_CSS}
     $('saveBtn').disabled = false;
     $('dirty-hint').textContent = 'unsaved changes';
     updateTabCounts();
+    scheduleVarPreview();
   }
   function syncBodyEditors() {
     const m = $('body-mode').value;
@@ -1111,7 +1295,7 @@ ${UI_CSS}
     }
     lastBodyMode = m;
     for (const el of document.querySelectorAll('.body-editor')) el.classList.add('hidden');
-    const map = { none:'body-none', json:'body-json-wrap', text:'body-text', xml:'body-xml-wrap', form:'body-form-wrap', binary:'body-binary-wrap', graphql:'body-graphql-wrap' };
+    const map = { none:'body-none', json:'body-json-wrap', text:'body-text', xml:'body-xml-wrap', form:'body-form-wrap', multipart:'body-multipart-wrap', binary:'body-binary-wrap', graphql:'body-graphql-wrap' };
     $(map[m]).classList.remove('hidden');
     refreshCodeEditors();
   }
@@ -1140,7 +1324,11 @@ ${UI_CSS}
     writeBodyText(rawText);
     if (b.mode === 'binary') $('binary-path').value = b.binaryPath || '';
     kvTable('form-table', b.mode === 'form' ? (b.form || []) : []);
+    loadMultipart(b.mode === 'multipart' ? (b.multipart || []) : []);
+    loadAssertions(req.assertions || []);
+    fillExamples(req.examples || []);
     syncBodyEditors();
+    scheduleVarPreview();
     loadAuth(req.auth);
     $('script-pre').value = (req.scripts?.preRequest || []).map(s => s.code).join('\\n');
     $('script-test').value = (req.scripts?.test || []).map(s => s.code).join('\\n');
@@ -1177,6 +1365,7 @@ ${UI_CSS}
       $('oa-grant').value = o.grantType || 'client_credentials';
       $('oa-auth-url').value = o.authorizationUrl || '';
       $('oa-token-url').value = o.accessTokenUrl || '';
+      $('oa-refresh-url').value = o.refreshTokenUrl || '';
       $('oa-client-id').value = o.clientId || '';
       $('oa-client-secret').value = o.clientSecret || '';
       $('oa-scope').value = o.scope || '';
@@ -2072,7 +2261,7 @@ ${UI_CSS}
     if (m.type === 'request') {
       if (m.license) { currentLicense = m.license; syncAiButtons(); }
       loadRequest(m.request);
-      if (m.envName !== undefined && m.envName !== '') $('env-label').textContent = 'env: ' + m.envName;
+      if (m.envName !== undefined) $('env-label').textContent = m.envName ? 'env: ' + m.envName : '';
       if (m.layout) applyWorkspace(m.layout, m.splitPct);
     } else if (m.type === 'license-changed') {
       if (m.license) { currentLicense = m.license; syncProtocolEditors(); syncAiButtons(); }
@@ -2090,11 +2279,15 @@ ${UI_CSS}
     } else if (m.type === 'status') {
       if (m.status === 'sending') showSending();
     } else if (m.type === 'token') {
-      $('token-status').textContent = 'Token obtained ✓ (stored in memory for this session)';
-      window.__lastToken = m.token;
-      $('auth-bearer-token') && ($('auth-bearer-token').placeholder = 'saved oauth2 token in session');
+      $('token-status').textContent = m.ok ? 'Token saved for this request' : ('Token error: ' + (m.error || 'failed'));
+    } else if (m.type === 'examples') {
+      if (currentRequest) currentRequest.examples = m.examples || [];
+      fillExamples(m.examples || []);
+    } else if (m.type === 'vars-resolved') {
+      applyVarPreview(m.id, m.resolved);
     } else if (m.type === 'file-picked') {
-      if (m.path) { $('binary-path').value = m.path; markDirty(); }
+      if (m.path && pendingFileTarget) { pendingFileTarget.value = m.path; pendingFileTarget = null; markDirty(); }
+      else if (m.path) { $('binary-path').value = m.path; markDirty(); }
     } else if (m.type === 'env-changed') {
       $('env-label').textContent = m.name ? 'env: ' + m.name : '';
     } else if (m.type === 'workspace') {
@@ -2270,6 +2463,7 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     username: String(authIn.ntlm?.username ?? ''), password: String(authIn.ntlm?.password ?? ''),
     domain: String(authIn.ntlm?.domain ?? ''), workstation: String(authIn.ntlm?.workstation ?? '')
   };
+  else if (auth.type === 'inherit') auth = { type: 'inherit' };
   else if (auth.type === 'oauth2') auth.oauth2 = {
     grantType: ['authorization_code', 'client_credentials', 'password'].includes(authIn.oauth2?.grantType)
       ? authIn.oauth2.grantType : 'authorization_code',
@@ -2283,7 +2477,7 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     password: String(authIn.oauth2?.password ?? '')
   };
 
-  const bm: BodyMode = ['none', 'json', 'text', 'xml', 'form', 'binary', 'graphql'].includes(input?.body?.mode)
+  const bm: BodyMode = ['none', 'json', 'text', 'xml', 'form', 'binary', 'graphql', 'multipart'].includes(input?.body?.mode)
     ? input.body.mode : 'none';
   const body = {
     mode: bm,
@@ -2291,6 +2485,16 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     form: Array.isArray(input?.body?.form)
       ? input.body.form.filter((r: any) => r && typeof r.key === 'string')
         .map((r: any) => ({ key: r.key, value: String(r.value ?? ''), enabled: r.enabled !== false }))
+      : undefined,
+    multipart: Array.isArray(input?.body?.multipart)
+      ? input.body.multipart.filter((r: any) => r && typeof r.key === 'string')
+        .map((r: any) => ({
+          key: r.key,
+          value: r.value != null ? String(r.value) : undefined,
+          filePath: r.filePath ? String(r.filePath) : undefined,
+          contentType: r.contentType ? String(r.contentType) : undefined,
+          enabled: r.enabled !== false
+        }))
       : undefined,
     binaryPath: typeof input?.body?.binaryPath === 'string' ? input.body.binaryPath : undefined
   };
@@ -2316,6 +2520,9 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     queryParams: cleanKv(input?.queryParams),
     body,
     auth,
+    assertions: Array.isArray(input?.assertions) ? input.assertions.filter((row: any) => row && (row.status || row.pointer)) : base.assertions,
+    examples: Array.isArray(input?.examples) ? input.examples : base.examples,
+    insecure: typeof input?.insecure === 'boolean' ? input.insecure : base.insecure,
     scripts: {
       preRequest: Array.isArray(scriptsIn.preRequest) && scriptsIn.preRequest.length ? scriptsIn.preRequest.map(cleanScript) : [],
       test: Array.isArray(scriptsIn.test) && scriptsIn.test.length ? scriptsIn.test.map(cleanScript) : []
