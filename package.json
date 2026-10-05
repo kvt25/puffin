@@ -40,7 +40,9 @@
     "Other",
     "Testing"
   ],
-  "activationEvents": [],
+      "activationEvents": [
+        "onLanguage:http"
+      ],
   "main": "./out/extension.js",
   "bin": {
     "puffin": "./out/cli.js"
@@ -285,6 +287,43 @@
         "command": "puffin.showAgentReview",
         "title": "Show Agent Draft Review",
         "category": "Puffin"
+      },
+      {
+        "command": "puffin.runFolder",
+        "title": "Run Folder",
+        "category": "Puffin"
+      },
+      {
+        "command": "puffin.exportHttp",
+        "title": "Export as .http",
+        "category": "Puffin"
+      },
+      {
+        "command": "puffin.importHttp",
+        "title": "Import .http / .rest File",
+        "category": "Puffin"
+      },
+      {
+        "command": "puffin.sendHttpRequest",
+        "title": "Send in Puffin",
+        "category": "Puffin"
+      },
+      {
+        "command": "puffin.editInheritance",
+        "title": "Edit Inherited Auth, Headers, and Variables",
+        "category": "Puffin"
+      },
+      {
+        "command": "puffin.setClientCertPassphrase",
+        "title": "Set Client Certificate Passphrase",
+        "category": "Puffin"
+      }
+    ],
+    "languages": [
+      {
+        "id": "http",
+        "aliases": ["HTTP", "REST"],
+        "extensions": [".http", ".rest"]
       }
     ],
     "languageModelTools": [
@@ -300,9 +339,22 @@
         "name": "puffin_getContext",
         "displayName": "Puffin: Get context",
         "toolReferenceName": "puffinGetContext",
-        "modelDescription": "Return the selected local environment, tenant, collection revisions, and opaque auth references. Never returns secret values, history, or request bodies.",
+        "modelDescription": "Return the selected local environment, tenant, collection revisions, opaque auth references, request summaries (id, name, method, folder path, unresolved URL, header names), and environment variable names with a secret flag. Never returns secret values, history, or request bodies.",
         "userDescription": "Read the local Puffin environment and collection revisions.",
         "inputSchema": { "type": "object", "properties": {} }
+      },
+      {
+        "name": "puffin_listRequests",
+        "displayName": "Puffin: List requests",
+        "toolReferenceName": "puffinListRequests",
+        "modelDescription": "List saved requests (id, name, method, folder path, unresolved URL template, header names only) and environment variable names with a secret flag. Never returns values, bodies, or history.",
+        "userDescription": "List Puffin requests and variable names without values.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "collectionId": { "type": "string", "description": "Optional collection id. Omit to list every collection." }
+          }
+        }
       },
       {
         "name": "puffin_stageDraft",
@@ -435,6 +487,32 @@
           "type": "boolean",
           "default": true,
           "description": "Persist cookies between requests (per-host cookie jar)."
+        },
+        "puffin.strictSSL": {
+          "type": "boolean",
+          "default": true,
+          "description": "Verify TLS certificates. Turn off to allow self-signed certificates for every host."
+        },
+        "puffin.insecureHosts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Hostnames that skip TLS verification (exact host, or *.example.com). Other hosts still use puffin.strictSSL."
+        },
+        "puffin.caFile": {
+          "type": "string",
+          "default": "",
+          "description": "PEM file of extra CA certificates for HTTPS requests."
+        },
+        "puffin.clientCertFile": {
+          "type": "string",
+          "default": "",
+          "description": "PEM client certificate for mutual TLS."
+        },
+        "puffin.clientKeyFile": {
+          "type": "string",
+          "default": "",
+          "description": "PEM client private key for mutual TLS. Store the passphrase with Puffin: Set Client Certificate Passphrase."
         },
         "puffin.oauth2CallbackPort": {
           "type": "number",

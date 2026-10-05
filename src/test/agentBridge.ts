@@ -130,12 +130,22 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     h.secrets.set('sec1', SECRET);
     await h.store.saveActiveEnvironment(env.id);
     const col = await h.store.addCollection('Local');
-    await h.store.addChild(col.root.id, request('Login', 'http://127.0.0.1:9/login', {
+    const login = request('Login', 'http://127.0.0.1:9/login', {
       type: 'bearer', bearer: { token: SECRET }
-    }));
+    });
+    login.headers = [{ key: 'X-Trace', value: SECRET }];
+    login.body = { mode: 'json', text: SECRET };
+    await h.store.addChild(col.root.id, login);
     const ctx = await h.bridge.context();
     const ctxJson = JSON.stringify(ctx);
     assert.strictEqual(ctxJson.includes(SECRET), false);
+    const listed = (ctx.requests as { headerNames: string[]; url: string }[]);
+    assert.ok(listed.some(item => item.headerNames.includes('X-Trace') && item.url.includes('/login')));
+    const names = ctx.variables as { name: string; secret: boolean }[];
+    assert.ok(names.some(item => item.name === 'apiToken' && item.secret === true));
+    assert.ok(names.some(item => item.name === 'tenant' && item.secret === false));
+    const catalog = h.bridge.listRequests(col.id);
+    assert.strictEqual(JSON.stringify(catalog).includes(SECRET), false);
     assert.strictEqual((ctx.tenant as { value: string }).value, 'acme');
     const refs = ctx.authRefs as { ref: string; secret?: boolean }[];
     assert.ok(refs.some(ref => ref.ref === `env-secret:${env.id}:sec1` && ref.secret === true));
@@ -172,6 +182,7 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     assert.ok(savedSibling.scripts?.test?.length);
     const created = kids.find(node => node.name === 'Create') as TLRequest;
     assert.strictEqual(created.scripts, undefined);
+    assert.ok(Array.isArray(created.assertions));
     assert.strictEqual(h.store.history.length, 1);
     assert.strictEqual(h.store.environments[0].id, env.id);
 
@@ -443,6 +454,26 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     assert.strictEqual((caps.limits as { agentApproval: boolean }).agentApproval, false);
     assert.strictEqual((caps.limits as { redirects: boolean }).redirects, false);
     assert.ok((caps.checks as string[]).includes('equals'));
+    assert.ok((caps.bodyTypes as string[]).includes('multipart'));
+  });
+
+  await test('Apply saves draft checks as request assertions', async () => {
+    const h = await harness();
+    const col = await h.store.addCollection('Local');
+    const bundle = sampleBundle(col.id, 'http://127.0.0.1:9/items');
+    (bundle.cases as Record<string, unknown>[])[0].expected = {
+      status: 201,
+      checks: [{ pointer: '/id', op: 'exists' }]
+    };
+    const staged = h.bridge.stageDraft(bundle) as { draftId: string };
+    await h.bridge.updateCase(staged.draftId, 'create', { checksText: 'exists /id\nequals /n 2' });
+    await h.bridge.acknowledge(staged.draftId);
+    const applied = await h.bridge.apply(staged.draftId);
+    assert.strictEqual(applied.ok, true, JSON.stringify(applied));
+    const saved = h.store.findCollection(col.id)!.root.children.find(node => node.name === 'Create') as TLRequest;
+    assert.ok(saved.assertions?.some(row => row.status === 201));
+    assert.ok(saved.assertions?.some(row => row.op === 'exists' && row.pointer === '/id'));
+    assert.ok(saved.assertions?.some(row => row.op === 'equals' && row.pointer === '/n'));
   });
 }
 

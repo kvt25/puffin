@@ -6,9 +6,10 @@ import { AuthConfig, HTTP_METHODS, HttpMethod, TLCollection, TLEnvironment, TLRe
 import type { SendResult } from '../sender';
 import { Store } from '../store';
 import { VarEngine } from '../vars';
+import { formatChecks, parseChecks } from '../assertions';
 import {
   AgentProposal, WorkingCase, WorkingInput,
-  acceptProposal, caseFromBundle, curlForCase, effectiveInput,
+  acceptProposal, caseFromBundle, catalogRequests, catalogVariables, curlForCase, effectiveInput,
   findLinkedRequest, formatKv, inputsFromBundle, materializeCase, mergeCases, mergeInputs,
   newRequestId, parseKvText, secretVarKeys, unresolvedInputs, walkRequests
 } from './adapter';
@@ -42,6 +43,7 @@ export interface CasePatch {
   bodyText?: string;
   authRef?: string;
   expectedStatus?: string;
+  checksText?: string;
 }
 
 export type ReviewPhase = 'pending' | 'cancelled' | 'applied' | 'running';
@@ -115,7 +117,7 @@ export class AgentBridge {
       integrationVersion: INTEGRATION_VERSION,
       schemaVersion: SCHEMA_VERSION,
       schema: loadDraftBundleSchema(),
-      bodyTypes: ['none', 'json', 'text', 'xml', 'form', 'graphql'],
+      bodyTypes: ['none', 'json', 'text', 'xml', 'form', 'graphql', 'multipart'],
       methods: HTTP_METHODS,
       checks: ['exists', 'type', 'equals'],
       transports: ['http'],
@@ -149,7 +151,20 @@ export class AgentBridge {
         revision: collectionRevision(col),
         requestCount: requestCount(col)
       })),
-      authRefs: this.authRefs()
+      authRefs: this.authRefs(),
+      requests: catalogRequests(this.deps.store.collections),
+      variables: catalogVariables(this.deps.store.environments)
+    };
+  }
+
+  /** Request ids and variable names. No values, bodies, or history. */
+  listRequests(collectionId?: string): Record<string, unknown> {
+    const collections = collectionId
+      ? this.deps.store.collections.filter(col => col.id === collectionId)
+      : this.deps.store.collections;
+    return {
+      requests: catalogRequests(collections),
+      variables: catalogVariables(this.deps.store.environments)
     };
   }
 
@@ -324,7 +339,7 @@ export class AgentBridge {
     if (patch.url !== undefined) working.url = patch.url;
     if (patch.headersText !== undefined) working.headers = parseKvText(patch.headersText);
     if (patch.queryText !== undefined) working.query = parseKvText(patch.queryText);
-    if (patch.bodyMode !== undefined && ['none', 'json', 'text', 'xml', 'form', 'graphql'].includes(patch.bodyMode)) {
+    if (patch.bodyMode !== undefined && ['none', 'json', 'text', 'xml', 'form', 'graphql', 'multipart'].includes(patch.bodyMode)) {
       working.bodyMode = patch.bodyMode as WorkingCase['bodyMode'];
     }
     if (patch.bodyText !== undefined) working.bodyText = patch.bodyText;
@@ -333,6 +348,7 @@ export class AgentBridge {
       const codes = patch.expectedStatus.split(/[,\s]+/).map(s => Number(s)).filter(n => Number.isInteger(n) && n >= 100 && n <= 599);
       working.expectedStatus = codes.length ? codes : undefined;
     }
+    if (patch.checksText !== undefined) working.checks = parseChecks(patch.checksText);
     working.userEdited = true;
     if (working.agentProposal) working.agentDiffFields = diffAgainstProposal(working);
     draft.updatedAt = Date.now();
@@ -578,6 +594,7 @@ export class AgentBridge {
         expectedStatus: (working.expectedStatus || []).join(', '),
         notes: working.notes || '',
         checks: working.checks,
+        checksText: formatChecks(working.checks),
         userEdited: working.userEdited,
         diffFields: working.agentDiffFields || [],
         proposal: proposalPreview(working.agentProposal),

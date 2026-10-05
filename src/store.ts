@@ -1,16 +1,15 @@
 import {
   TLCollection, TLEnvironment, HistoryEntry, TLFolder, TLRequest,
-  Node, isFolder, genId, SecretEntry, EnvironmentKV
+  Node, isFolder, genId, SecretEntry, EnvironmentKV, AuthConfig, KV
 } from './models';
 import {
   PersistenceAdapter, PersistedData, PersistHint,
   SingleFileAdapter, normalizeData, EMPTY_DATA
 } from './storage';
 import {
-  EnvironmentVariableDraft, alignEnvironmentVariableKeys,
-  applyEnvironmentVariableDrafts, propagateReplacedVariableKeys
+  EnvironmentVariableDraft, ScriptWriteResult, alignEnvironmentVariableKeys,
+  applyEnvironmentVariableDrafts, applyScriptEnvironmentWrites, propagateReplacedVariableKeys
 } from './envVars';
-
 export type StoreChangeListener = () => void;
 
 /**
@@ -352,6 +351,41 @@ export class Store {
    * `loadedKeys` is what that editor was showing — keys added elsewhere since
    * then are kept. Omit it when `drafts` is the full list.
    */
+  async applyScriptWrites(
+    envId: string,
+    setVars: Record<string, string>,
+    unsetVars: string[]
+  ): Promise<ScriptWriteResult> {
+    const result = applyScriptEnvironmentWrites(this.data.environments, envId, setVars, unsetVars);
+    const changed = result.secretWrites.length || result.secretDeletes.length
+      || Object.keys(setVars || {}).length || (unsetVars || []).length;
+    if (changed) await this.persist({ kind: 'environment' });
+    return result;
+  }
+
+  /** Collection id edits the collection. Any other id edits that folder. */
+  async updateInheritedSettings(
+    id: string,
+    patch: { auth?: AuthConfig | null; headers?: KV[]; variables?: KV[] }
+  ): Promise<void> {
+    const col = this.findCollection(id);
+    if (col) {
+      if (patch.auth !== undefined) col.auth = patch.auth || undefined;
+      if (patch.headers) col.headers = patch.headers;
+      if (patch.variables) col.variables = patch.variables;
+      col.updatedAt = Date.now();
+      await this.persist({ kind: 'collection', collectionId: col.id });
+      return;
+    }
+    const found = this.findFolder(id);
+    if (!found) return;
+    if (patch.auth !== undefined) found.folder.auth = patch.auth || undefined;
+    if (patch.headers) found.folder.headers = patch.headers;
+    if (patch.variables) found.folder.variables = patch.variables;
+    found.col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: found.col.id });
+  }
+
   async saveEnvironmentVariables(
     envId: string,
     drafts: EnvironmentVariableDraft[],

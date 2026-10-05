@@ -7,7 +7,7 @@ import { AgentBridge } from './bridge';
 import { genId } from '../models';
 import { reviewPanelHtml } from './reviewHtml';
 
-// TODO: edit JSON Pointer checks in the panel. They are shown and executed, but the editor is still read-only.
+// JSON Pointer checks are edited in the review panel (one per line: exists, type, equals).
 export class AgentReviewPanel {
   private panel: vscode.WebviewPanel | undefined;
   private bridge: AgentBridge | undefined;

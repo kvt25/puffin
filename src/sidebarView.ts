@@ -519,6 +519,9 @@ ${UI_CSS}
       folder: [
         { label: 'New Request', command: 'puffin.newRequest' },
         { label: 'New Folder', command: 'puffin.newFolder' },
+        { label: 'Run Folder', command: 'puffin.runFolder' },
+        { label: 'Edit Inheritance', command: 'puffin.editInheritance' },
+        { label: 'Export .http', command: 'puffin.exportHttp' },
         { sep: true },
         { label: 'Rename', command: 'puffin.renameFolder' },
         { label: 'Delete', command: 'puffin.deleteFolder' }
@@ -527,6 +530,8 @@ ${UI_CSS}
         { label: 'New Request', command: 'puffin.newRequest' },
         { label: 'New Folder', command: 'puffin.newFolder' },
         { label: 'Run Collection', command: 'puffin.runCollection' },
+        { label: 'Edit Inheritance', command: 'puffin.editInheritance' },
+        { label: 'Export .http', command: 'puffin.exportHttp' },
         { sep: true },
         { label: 'Rename', command: 'puffin.renameCollection' },
         { label: 'Duplicate', command: 'puffin.duplicateCollection' },

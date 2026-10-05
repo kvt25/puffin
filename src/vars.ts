@@ -55,6 +55,22 @@ export class VarEngine {
     return { env, vars };
   }
 
+  /** Names still wrapped in {{ }} after substitution. Dynamic hints are not unknown. */
+  static undefinedNames(input: string, vars: Map<string, string>): string[] {
+    const engine = new VarEngine(() => [], async () => undefined, () => null);
+    const resolved = engine.substitute(input || '', vars);
+    const names: string[] = [];
+    const seen = new Set<string>();
+    const re = /\{\{\s*([\w.$-]+)\s*\}\}/g;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(resolved))) {
+      if (seen.has(match[1])) continue;
+      seen.add(match[1]);
+      names.push(match[1]);
+    }
+    return names;
+  }
+
   /** Substitute {{var}} occurrences; unknown vars left as-is. */
   substitute(input: string, vars: Map<string, string>): string {
     return input.replace(/\{\{\s*([\w.$-]+)\s*\}\}/g, (m, name) => {

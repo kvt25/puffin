@@ -58,7 +58,8 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Protocols: HTTP (Free) · **WebSocket / SSE / gRPC (Pro)** — switcher next to the method dropdown
 - Methods: GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS / TRACE
 - **Query params** and **headers** as toggleable key-value rows (auto-extracted from the URL)
-- **Body**: JSON · XML · Text · Form URL-encoded · GraphQL · Binary file
+- **Body**: JSON · XML · Text · Form URL-encoded · Multipart form (text or file) · GraphQL · Binary file
+- Resolved URL and header preview, with a count of undefined `{{variables}}` next to Send
 - Auto `Content-Type` per body mode; pretty-printed JSON responses; raw/headers/timeline views
 - Response pane **below or to the right** of the request editor (`puffin.responseLayout`, or Bottom / Right in the request chrome)
 
@@ -71,7 +72,8 @@ The only calls Puffin makes off the machine are license validation, when you act
 
 ### Auth (all built in)
 - Basic · Bearer token
-- **OAuth 2**: authorization code (opens browser, local loopback callback), client credentials, password grants — "Get New Access Token" button in the Auth tab
+- **OAuth 2**: authorization code (opens browser, local loopback callback), client credentials, password grants. **Get New Access Token** stores the token in Secret Storage for that request. Send adds `Authorization: Bearer` and refreshes it from the refresh URL (or the token URL) when it expires
+- **Inherit from parent** uses the nearest collection or folder auth
 - **Hawk** (sha256/sha1)
 - **Digest** (MD5 / SHA, qop=auth)
 - **NTLM** (NTLMv2 handshake)
@@ -80,17 +82,19 @@ The only calls Puffin makes off the machine are license validation, when you act
 - **Pre-request** and **Tests** tabs per request, sandboxed in a Node `vm` isolate (no `require`, no `process`, 3s timeout)
 - `pm.environment.get/set/unset`, `pm.globals`, `pm.variables.replaceIn`
 - `pm.test('name', () => { ... })` + chai-style `pm.expect(...)`: `.to.have.status(200)`, `.to.eql`, `.to.have.property`, `.not`, etc.
-- Variables set in pre-request scripts flow into the request; test assertions show per-request pass/fail
+- Variables set in pre-request scripts flow into the request and are saved on the active or linked environment. `pm.environment.unset` removes the key. Secret-looking keys and existing secret keys are written to Secret Storage
+- No-code **assertions** (expected status, JSON Pointer `exists` / `type` / `equals`) live next to test scripts and run on send, in the runner, and in `puffin run`
+- Test assertions show per-request pass/fail
 - Pro: **✨ Gen tests** button generates assertions from the last response with your AI key
 
 ### Collection Runner
-- Run a whole collection with N iterations and inter-request delay
-- Progress with cancellation; variables set by scripts persist across requests in a run
-- HTML report: per-request status/time/size, assertion results, script logs, response bodies
+- Run a whole collection, or one folder, with N iterations and inter-request delay
+- Progress with cancellation; variables set by scripts persist across requests in a run and are saved to the environment
+- HTML report: per-request status/time/size, assertion results, script logs, response bodies, and **Re-run failed**
 - Pro: **data-driven runs** — pick a CSV/JSON file, one iteration per row
 
 ### Agent drafts
-Language-model tools in the editor can read Puffin capabilities and local context, stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). Staging does not save the collection or send the request. You edit the draft, then choose Apply and Run. The agent can then read review status and a redacted run result.
+Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
 
 ### CLI / CI (Pro)
 
@@ -118,10 +122,11 @@ GitHub Action example:
     PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
 ```
 
-Exit code is 1 when any assertion fails or any request errors. Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value).
+Exit code is 1 when any assertion fails or any request errors. `--folder <name|id>` runs one folder. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
 
 ### Import / export
-- **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor)
+- **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
+- **.http / .rest**: export a collection or folder, import a file into a collection, and use the **Send in Puffin** CodeLens above each request. `{{vars}}` stay unresolved in the file
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
 - **Copy as cURL** and **Generate client code** (cURL, Node axios/fetch, Python requests, Go, Java 11, C#, PHP)
@@ -130,7 +135,10 @@ Exit code is 1 when any assertion fails or any request errors. Secrets for CLI c
 - Every send recorded (last 500): method, URL, status, time — click to reopen, ▶ to send again
 
 ### Extras
+- **Inherited auth, headers, and variables** on a collection or folder (Edit Inheritance). Nearest parent wins; the request and the active environment win over that
+- **Saved examples**: pin a response on the request and diff it with the latest one. OpenAPI export includes those examples
 - Cookie jar persisted per host (toggle with `puffin.rememberCookies`)
+- TLS verification (`puffin.strictSSL`), a per-host allowlist (`puffin.insecureHosts`), an optional CA file, and an optional client certificate and key. The key passphrase is stored with **Set Client Certificate Passphrase**
 - HTTP/SOCKS proxy support via `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`
 - Configurable timeout, redirects on/off
 - Request window layout: response below or to the right (`puffin.responseLayout`)

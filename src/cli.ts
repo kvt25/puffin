@@ -3,7 +3,7 @@
 // vscode-free: reuses Store, VarEngine, CollectionRunner, sender, sandbox.
 //
 // Usage:
-//   puffin run --collection <name|id> [--env <name|id>]
+//   puffin run --collection <name|id> [--folder <name|id>] [--env <name|id>]
 //     [--data rows.csv|rows.json] [--iterations N] [--delay ms]
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
 //     [--data-file ./puffin-data.json|--data-dir ./puffin-data]
@@ -17,9 +17,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Store } from './store';
+import { TLFolder, isFolder } from './models';
 import { SingleFileAdapter, DirectoryAdapter, PersistenceAdapter, DEFAULT_DATA_FILENAME } from './storage';
 import { VarEngine } from './vars';
-import { CookieJar, KeyValueStore } from './sender';
+import { CookieJar, KeyValueStore, loadTlsSettings } from './sender';
 import { CollectionRunner } from './runner';
 import { loadDataRows } from './dataFile';
 import { exitCodeFor, reportToJUnit, reportToJson, reportToSummary } from './runnerReportCli';
@@ -68,6 +69,7 @@ Usage:
 
 Options:
   --collection <name|id>   Collection to run (required)
+  --folder <name|id>       Run one folder instead of the whole collection
   --env <name|id>          Environment to use
   --data <file.csv|json>   Data-driven rows (Pro)
   --iterations <n>         Iterations when --data is not used (default 1)
@@ -75,6 +77,10 @@ Options:
   --timeout <ms>           Request timeout (default 30000)
   --no-follow-redirects    Disable redirect following
   --no-cookies             Disable cookie jar
+  --insecure               Skip TLS certificate verification
+  --ca <file>              PEM CA bundle
+  --cert <file>            Client certificate (PEM) for mTLS
+  --key <file>             Client private key (PEM). Passphrase: PUFFIN_CERT_PASSPHRASE
   --data-file <path>       Single-file data path (default ./puffin-data.json, or PUFFIN_DATA)
   --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
@@ -115,6 +121,7 @@ async function main(): Promise<number> {
   }
 
   const collectionSel = argValue(argv, ['--collection', '-c']);
+  const folderSel = argValue(argv, ['--folder']);
   if (!collectionSel) {
     // eslint-disable-next-line no-console
     console.error('Missing --collection <name|id>\n');
@@ -128,6 +135,7 @@ async function main(): Promise<number> {
   const timeoutMs = Math.max(1000, Number(argValue(argv, ['--timeout']) || process.env.PUFFIN_TIMEOUT || '30000') || 30000);
   const followRedirects = !hasFlag(argv, ['--no-follow-redirects']);
   const rememberCookies = !hasFlag(argv, ['--no-cookies']);
+  const insecure = hasFlag(argv, ['--insecure', '-k']);
   const junitPath = argValue(argv, ['--junit']);
   const jsonPath = argValue(argv, ['--json']);
   const licenseKey = argValue(argv, ['--license-key']) || process.env.PUFFIN_LICENSE || '';
@@ -150,6 +158,18 @@ async function main(): Promise<number> {
     console.error(`Collection not found: ${collectionSel}`);
     return 2;
   }
+  let root = col.root;
+  if (folderSel) {
+    const located = store.findFolder(folderSel);
+    const byName = findFolderByName(col.root, folderSel);
+    const folder = located && located.col.id === col.id ? located.folder : byName;
+    if (!folder) {
+      // eslint-disable-next-line no-console
+      console.error(`Folder not found in ${col.name}: ${folderSel}`);
+      return 2;
+    }
+    root = folder;
+  }
 
   let envId: string | null = store.activeEnvironmentId;
   if (envSel) {
@@ -170,10 +190,21 @@ async function main(): Promise<number> {
       secretsMap = JSON.parse(await fs.promises.readFile(secretsFile, 'utf8'));
     } catch { /* ignore */ }
   }
-  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id];
-
   const kvFile = path.join(os.tmpdir(), 'puffin-cli-kv.json');
-  const cookieJar = new CookieJar(new FileKeyValueStore(kvFile));
+  const kv = new FileKeyValueStore(kvFile);
+  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id] ?? await kv.get(`secret:${id}`);
+  const secretSet = async (id: string, value: string): Promise<void> => {
+    secretsMap[id] = value;
+    await kv.store(`secret:${id}`, value);
+    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
+  };
+  const secretDelete = async (id: string): Promise<void> => {
+    delete secretsMap[id];
+    await kv.store(`secret:${id}`, '');
+    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
+  };
+
+  const cookieJar = new CookieJar(kv);
   if (rememberCookies) await cookieJar.load();
 
   const engine = new VarEngine(() => store.environments, secretGet, () => envId);
@@ -193,11 +224,38 @@ async function main(): Promise<number> {
   const onSigint = () => runner.abort();
   process.on('SIGINT', onSigint);
   try {
+    let tls;
+    try {
+      tls = loadTlsSettings({
+        strictSSL: !insecure,
+        caFile: argValue(argv, ['--ca']),
+        certFile: argValue(argv, ['--cert']),
+        keyFile: argValue(argv, ['--key']),
+        passphrase: process.env.PUFFIN_CERT_PASSPHRASE || undefined
+      });
+    } catch (e: any) {
+      // eslint-disable-next-line no-console
+      console.error(`TLS file: ${e.message}`);
+      return 2;
+    }
     const report = await runner.run(
-      col.name, col.root,
-      { timeoutMs, followRedirects, rememberCookies, cookieJar, varEngine: engine },
+      folderSel ? `${col.name} / ${root.name}` : col.name, root,
+      {
+        timeoutMs, followRedirects, rememberCookies, cookieJar, varEngine: engine, tls,
+        tokenStore: kv, requestId: undefined
+      },
       resolved, secretGet, iterations, delayMs,
-      { iterationCount: iterations, delayMs, dataRows }
+      {
+        iterationCount: iterations, delayMs, dataRows, collection: col,
+        onScriptVars: async (env, setVars, unsetVars, setGlobals) => {
+          const merged = { ...setVars, ...(setGlobals || {}) };
+          if (!env) return;
+          if (!Object.keys(merged).length && !unsetVars.length) return;
+          const written = await store.applyScriptWrites(env, merged, unsetVars);
+          for (const item of written.secretWrites) await secretSet(item.id, item.value);
+          for (const id of written.secretDeletes) await secretDelete(id);
+        }
+      }
     );
     if (junitPath) {
       await fs.promises.mkdir(path.dirname(path.resolve(junitPath)), { recursive: true });
@@ -213,6 +271,20 @@ async function main(): Promise<number> {
   } finally {
     process.off('SIGINT', onSigint);
   }
+}
+
+function findFolderByName(folder: TLFolder, name: string): TLFolder | undefined {
+  if (folder.name === name) return folder;
+  const matches: TLFolder[] = [];
+  const walk = (node: TLFolder) => {
+    for (const child of node.children) {
+      if (!isFolder(child)) continue;
+      if (child.name === name) matches.push(child);
+      walk(child);
+    }
+  };
+  walk(folder);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 main().then(

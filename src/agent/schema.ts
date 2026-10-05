@@ -22,7 +22,7 @@ const EXPECTED_KEYS = new Set(['status', 'checks']);
 const CHECK_KEYS = new Set(['pointer', 'op', 'type', 'value']);
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE']);
-const BODY_MODES = new Set(['none', 'json', 'text', 'xml', 'form', 'graphql']);
+const BODY_MODES = new Set(['none', 'json', 'text', 'xml', 'form', 'graphql', 'multipart']);
 const CHECK_OPS = new Set(['exists', 'type', 'equals']);
 const JSON_TYPES = new Set(['string', 'number', 'boolean', 'object', 'array', 'null']);
 const INPUT_KEY_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
@@ -246,7 +246,7 @@ function validateBody(raw: unknown, p: string, errors: ValidationIssue[]): void 
   }
   unknownKeys(raw, BODY_KEYS, p, errors);
   if (typeof raw.mode !== 'string' || !BODY_MODES.has(raw.mode)) {
-    errors.push({ path: `${p}.mode`, message: 'body.mode must be none, json, text, xml, form, or graphql.' });
+    errors.push({ path: `${p}.mode`, message: 'body.mode must be none, json, text, xml, form, graphql, or multipart.' });
   }
   if (raw.mode === 'binary') {
     errors.push({ path: `${p}.mode`, message: 'binary bodies are not supported in draft bundles.' });

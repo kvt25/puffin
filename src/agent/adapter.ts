@@ -3,6 +3,7 @@
 // Secrets are substituted only on the in-memory run snapshot.
 
 import { requestToCurl, CurlExport } from '../curl';
+import { assertionsFromAgent } from '../assertions';
 import {
   AuthConfig, BodyMode, HttpMethod, KV, TLCollection, TLEnvironment, TLFolder, TLRequest, isFolder, genId
 } from '../models';
@@ -61,6 +62,63 @@ const DIFF_LABELS: (keyof AgentProposal)[] = [
   'name', 'method', 'url', 'headers', 'query', 'bodyMode', 'bodyText', 'authRef', 'expectedStatus', 'checks', 'notes'
 ];
 
+export interface RequestCatalogItem {
+  id: string;
+  name: string;
+  method: string;
+  collectionId: string;
+  collectionName: string;
+  folderPath: string[];
+  url: string;
+  headerNames: string[];
+}
+
+export interface VariableCatalogItem {
+  name: string;
+  secret: boolean;
+}
+
+/** Request identity and variable names. No values, bodies, or history. */
+export function catalogRequests(collections: TLCollection[]): RequestCatalogItem[] {
+  const items: RequestCatalogItem[] = [];
+  for (const col of collections) {
+    walkCatalog(col.root, [], col, items);
+  }
+  return items;
+}
+
+export function catalogVariables(environments: TLEnvironment[]): VariableCatalogItem[] {
+  const flags = new Map<string, boolean>();
+  for (const env of environments) {
+    for (const variable of env.variables || []) {
+      if (!variable.key) continue;
+      const secret = !!variable.isSecret || (env.secretVariables || []).some(entry => entry.key === variable.key);
+      flags.set(variable.key, flags.get(variable.key) === true || secret);
+    }
+    for (const secret of env.secretVariables || []) {
+      if (secret.key) flags.set(secret.key, true);
+    }
+  }
+  return [...flags.entries()].map(([name, secret]) => ({ name, secret }));
+}
+
+function walkCatalog(folder: TLFolder, pathNames: string[], col: TLCollection, items: RequestCatalogItem[]): void {
+  const next = folder.name === '__root__' ? pathNames : [...pathNames, folder.name];
+  for (const child of folder.children) {
+    if (isFolder(child)) walkCatalog(child, next, col, items);
+    else items.push({
+      id: child.id,
+      name: child.name,
+      method: child.method,
+      collectionId: col.id,
+      collectionName: col.name,
+      folderPath: next,
+      url: child.url || '',
+      headerNames: (child.headers || []).map(header => header.key).filter(Boolean)
+    });
+  }
+}
+
 export function walkRequests(col: TLCollection, fn: (req: TLRequest) => void): void {
   const stack: TLFolder[] = [col.root];
   while (stack.length) {
@@ -87,7 +145,7 @@ export function caseFromBundle(
   baselineFingerprint: string | undefined
 ): WorkingCase {
   const bodyMode = draftCase.body?.mode || 'none';
-  const bodyText = bodyMode === 'form'
+  const bodyText = bodyMode === 'form' || bodyMode === 'multipart'
     ? formatKv(draftCase.body?.form)
     : (draftCase.body?.text || '');
   const expected = normalizeStatus(draftCase.expected?.status);
@@ -264,8 +322,11 @@ export function materializeCase(
       ? { mode: 'none' }
       : working.bodyMode === 'form'
         ? { mode: 'form', form: parseKvText(bodyText) }
-        : { mode: working.bodyMode, text: bodyText },
+        : working.bodyMode === 'multipart'
+          ? { mode: 'multipart', multipart: multipartFromText(bodyText) }
+          : { mode: working.bodyMode, text: bodyText },
     auth: auth || { type: 'none' },
+    assertions: assertionsFromAgent(working.expectedStatus, working.checks),
     agent: { bundleId, caseKey: working.caseKey },
     protocol: 'http',
     createdAt: 0,
@@ -313,6 +374,14 @@ export function secretVarKeys(env: TLEnvironment | undefined): Set<string> {
 
 export function formatKv(rows: { key: string; value?: string; enabled?: boolean }[] | undefined): string {
   return (rows || []).filter(row => row.enabled !== false).map(row => `${row.key}: ${row.value ?? ''}`).join('\n');
+}
+
+function multipartFromText(text: string): { key: string; value?: string; filePath?: string; enabled?: boolean }[] {
+  return parseKvText(text).map(row => {
+    const value = row.value || '';
+    if (value.startsWith('@')) return { key: row.key, filePath: value.slice(1), enabled: row.enabled };
+    return { key: row.key, value, enabled: row.enabled };
+  });
 }
 
 export function parseKvText(text: string): KV[] {

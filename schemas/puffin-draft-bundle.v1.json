@@ -86,7 +86,7 @@
       "additionalProperties": false,
       "required": ["mode"],
       "properties": {
-        "mode": { "enum": ["none", "json", "text", "xml", "form", "graphql"] },
+        "mode": { "enum": ["none", "json", "text", "xml", "form", "graphql", "multipart"] },
         "text": { "type": "string", "maxLength": 100000 },
         "form": { "type": "array", "maxItems": 40, "items": { "$ref": "#/$defs/kv" } }
       }

@@ -8,7 +8,7 @@ import { HttpsProxyAgent } from 'https-proxy-agent';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const hawkLib = require('hawk');
-import { TLRequest, AuthConfig, BodyMode } from './models';
+import { TLRequest, AuthConfig, BodyMode, MultipartPart } from './models';
 import { VarEngine } from './vars';
 
 const MAX_BODY_CHARS = 2_000_000;
@@ -30,6 +30,15 @@ export interface SendResult {
   scriptLogs?: string[];
 }
 
+export interface TlsSettings {
+  strictSSL: boolean;
+  insecureHosts: string[];
+  ca?: Buffer;
+  cert?: Buffer;
+  key?: Buffer;
+  passphrase?: string;
+}
+
 export interface SendOptions {
   timeoutMs: number;
   followRedirects: boolean;
@@ -40,6 +49,11 @@ export interface SendOptions {
   varEngine: VarEngine;
   vars: Map<string, string>;
   signal?: AbortSignal;
+  /** Saved request id. OAuth2 tokens are cached under this id. */
+  requestId?: string;
+  /** SecretStorage (or a stand-in) for OAuth2 token cache. */
+  tokenStore?: KeyValueStore;
+  tls?: TlsSettings;
 }
 
 export interface KeyValueStore {
@@ -126,6 +140,11 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
     const rows = opts.varEngine.substituteAll(req.body?.form, vars).filter(r => r.enabled !== false && r.key);
     bodyText = new URLSearchParams(rows.map((r): [string, string] => [r.key, r.value ?? ''])).toString();
     headers['content-type'] = headers['content-type'] || 'application/x-www-form-urlencoded';
+  } else if (mode === 'multipart') {
+    const built = await buildMultipartBody(req.body?.multipart, opts, headers);
+    if ('error' in built) return errorResult(req, built.error, timeline);
+    binaryBody = built.body;
+    headers['content-type'] = built.contentType;
   } else if (mode === 'binary') {
     const p = opts.varEngine.substitute(req.body?.binaryPath || '', vars);
     if (!p) return errorResult(req, 'Binary body selected but no file path set', timeline);
@@ -152,7 +171,7 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
 
   // --- auth ---
   const tAuth = Date.now();
-  const authError = await applyAuth(req.auth || { type: 'none' }, finalUrl, req.method, headers, bodyText, opts);
+  const authError = await applyAuth(req.auth || { type: 'none' }, finalUrl, req.method, headers, bodyText, opts, req.id);
   sub('auth', tAuth);
   if (authError) return errorResult(req, `Auth error: ${authError}`, timeline);
 
@@ -189,9 +208,10 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
     responseType: 'arraybuffer',
     transitional: { clarifyTimeoutError: true }
   };
-  if (proxy) {
-    config.httpAgent = agentFor(proxy);
-    config.httpsAgent = agentFor(proxy);
+  const transport = buildTransportAgent(finalUrl, opts.tls, req.insecure, proxy);
+  if (transport) {
+    config.httpAgent = transport;
+    config.httpsAgent = transport;
   }
   if (opts.signal) config.signal = opts.signal;
 
@@ -250,17 +270,132 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
   return result;
 }
 
-function agentFor(proxy: string): any {
-  if (/^socks/i.test(proxy)) return new SocksProxyAgent(proxy);
-  if (/^https:/i.test(proxy)) return new HttpsProxyAgent(proxy);
-  return new HttpProxyAgent(proxy);
+function agentFor(proxy: string, tls?: https.AgentOptions): any {
+  if (/^socks/i.test(proxy)) return new SocksProxyAgent(proxy, tls as any);
+  if (/^https:/i.test(proxy)) return new HttpsProxyAgent(proxy, tls as any);
+  return new HttpProxyAgent(proxy, tls as any);
+}
+
+export function hostMatchesAllowlist(host: string, entry: string): boolean {
+  const name = host.toLowerCase();
+  const rule = entry.trim().toLowerCase();
+  if (!rule) return false;
+  if (rule.startsWith('*.')) return name === rule.slice(2) || name.endsWith(rule.slice(1));
+  return name === rule;
+}
+
+/** True when this HTTPS call should verify the server certificate. */
+export function shouldRejectUnauthorized(host: string, tls: TlsSettings | undefined, requestInsecure?: boolean): boolean {
+  if (requestInsecure) return false;
+  if (!tls) return true;
+  if (!tls.strictSSL) return false;
+  if ((tls.insecureHosts || []).some(entry => hostMatchesAllowlist(host, entry))) return false;
+  return true;
+}
+
+export function buildTransportAgent(
+  url: string,
+  tls: TlsSettings | undefined,
+  requestInsecure: boolean | undefined,
+  proxy?: string
+): https.Agent | undefined {
+  let host = '';
+  let protocol = '';
+  try {
+    const parsed = new URL(url);
+    host = parsed.hostname;
+    protocol = parsed.protocol;
+  } catch {
+    return proxy ? agentFor(proxy) : undefined;
+  }
+  const httpsCall = protocol === 'https:';
+  const rejectUnauthorized = shouldRejectUnauthorized(host, tls, requestInsecure);
+  const needsCustom = httpsCall && (
+    !rejectUnauthorized || !!tls?.ca || !!tls?.cert || !!tls?.key || !!tls?.passphrase
+  );
+  if (!proxy && !needsCustom) return undefined;
+  const options: https.AgentOptions = {};
+  if (httpsCall) {
+    options.rejectUnauthorized = rejectUnauthorized;
+    if (tls?.ca) options.ca = tls.ca;
+    if (tls?.cert) options.cert = tls.cert;
+    if (tls?.key) options.key = tls.key;
+    if (tls?.passphrase) options.passphrase = tls.passphrase;
+  }
+  if (proxy) return agentFor(proxy, options);
+  return new https.Agent(options);
+}
+
+export function loadTlsSettings(input: {
+  strictSSL: boolean;
+  insecureHosts?: string[];
+  caFile?: string;
+  certFile?: string;
+  keyFile?: string;
+  passphrase?: string;
+}): TlsSettings {
+  const read = (file?: string): Buffer | undefined => {
+    const path = (file || '').trim();
+    if (!path) return undefined;
+    return fs.readFileSync(path);
+  };
+  return {
+    strictSSL: input.strictSSL !== false,
+    insecureHosts: (input.insecureHosts || []).map(host => String(host)).filter(Boolean),
+    ca: read(input.caFile),
+    cert: read(input.certFile),
+    key: read(input.keyFile),
+    passphrase: input.passphrase || undefined
+  };
+}
+
+export async function buildMultipartBody(
+  parts: MultipartPart[] | undefined,
+  opts: SendOptions,
+  _headers: Record<string, string>
+): Promise<{ body: Buffer; contentType: string } | { error: string }> {
+  const boundary = `puffin-${crypto.randomBytes(12).toString('hex')}`;
+  const chunks: Buffer[] = [];
+  for (const part of parts || []) {
+    if (part.enabled === false || !part.key) continue;
+    const name = opts.varEngine.substitute(part.key, opts.vars);
+    const filePath = part.filePath ? opts.varEngine.substitute(part.filePath, opts.vars) : '';
+    let data: Buffer;
+    let filename = '';
+    let contentType = part.contentType ? opts.varEngine.substitute(part.contentType, opts.vars) : '';
+    if (filePath) {
+      try {
+        data = await fs.promises.readFile(filePath);
+      } catch (e: any) {
+        return { error: `Cannot read multipart file ${filePath}: ${e.message}` };
+      }
+      filename = filePath.split(/[\\/]/).pop() || 'file';
+      if (!contentType) contentType = 'application/octet-stream';
+    } else {
+      data = Buffer.from(opts.varEngine.substitute(part.value || '', opts.vars), 'utf8');
+    }
+    let head = `--${boundary}\r\nContent-Disposition: form-data; name="${escapeDisposition(name)}"`;
+    if (filename) head += `; filename="${escapeDisposition(filename)}"`;
+    head += '\r\n';
+    if (contentType) head += `Content-Type: ${contentType}\r\n`;
+    head += '\r\n';
+    chunks.push(Buffer.from(head));
+    chunks.push(data);
+    chunks.push(Buffer.from('\r\n'));
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return { body: Buffer.concat(chunks), contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+function escapeDisposition(value: string): string {
+  return value.replace(/"/g, '');
 }
 
 // ============================= auth =============================
 async function applyAuth(
   auth: AuthConfig, url: string, method: string,
   headers: Record<string, string>, bodyText: string | undefined,
-  opts: SendOptions
+  opts: SendOptions, requestId?: string
 ): Promise<string | null> {
   const v = (s: string | undefined) => opts.varEngine.substitute(s || '', opts.vars);
   switch (auth.type) {
@@ -277,6 +412,12 @@ async function applyAuth(
       headers['authorization'] = `Bearer ${token}`;
       return null;
     }
+
+    case 'inherit':
+      return 'Auth is set to inherit, but no parent auth was resolved';
+
+    case 'oauth2':
+      return applyOAuth2(auth, headers, opts, requestId, v);
 
     case 'digest': {
       try {
@@ -472,6 +613,99 @@ export interface OAuth2Tokens {
   refreshToken?: string;
   expiresAt?: number;
   raw: any;
+}
+
+export function oauth2CacheKey(requestId: string): string {
+  return `puffin.oauth2.${requestId}`;
+}
+
+export function serializeOAuth2Cache(tokens: OAuth2Tokens): string {
+  return JSON.stringify({
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: tokens.expiresAt
+  });
+}
+
+export function parseOAuth2Cache(raw: string | undefined): OAuth2Tokens | undefined {
+  if (!raw) return undefined;
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj || !obj.accessToken) return undefined;
+    return {
+      accessToken: String(obj.accessToken),
+      refreshToken: obj.refreshToken ? String(obj.refreshToken) : undefined,
+      expiresAt: obj.expiresAt ? Number(obj.expiresAt) : undefined,
+      raw: obj
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function tokenFresh(tokens: OAuth2Tokens | undefined): boolean {
+  if (!tokens?.accessToken) return false;
+  if (!tokens.expiresAt) return true;
+  return tokens.expiresAt > Date.now() + 15_000;
+}
+
+async function applyOAuth2(
+  auth: AuthConfig,
+  headers: Record<string, string>,
+  opts: SendOptions,
+  requestId: string | undefined,
+  v: (s: string | undefined) => string
+): Promise<string | null> {
+  const cfg = auth.oauth2;
+  if (!cfg?.accessTokenUrl && !cfg?.refreshTokenUrl) return 'OAuth2 token URL is required';
+  const id = opts.requestId || requestId;
+  if (!id) return 'OAuth2 requires a saved request';
+  const key = oauth2CacheKey(id);
+  let tokens = parseOAuth2Cache(await opts.tokenStore?.get(key));
+  if (!tokenFresh(tokens)) {
+    try {
+      const clientId = v(cfg?.clientId);
+      const clientSecret = v(cfg?.clientSecret) || undefined;
+      const scope = v(cfg?.scope) || undefined;
+      if (tokens?.refreshToken) {
+        const refreshUrl = v(cfg?.refreshTokenUrl) || v(cfg?.accessTokenUrl);
+        if (!refreshUrl) return 'OAuth2 refresh URL is missing';
+        const next = await oauth2Refresh(refreshUrl, tokens.refreshToken, clientId, clientSecret, opts.timeoutMs);
+        if (!next.refreshToken) next.refreshToken = tokens.refreshToken;
+        tokens = next;
+      } else if ((cfg?.grantType || 'client_credentials') === 'client_credentials') {
+        tokens = await oauth2ClientCredentials(v(cfg?.accessTokenUrl), clientId, clientSecret, scope, opts.timeoutMs);
+      } else if (cfg?.grantType === 'password') {
+        tokens = await oauth2Password(v(cfg?.accessTokenUrl), clientId, clientSecret, v(cfg.username), v(cfg.password), scope, opts.timeoutMs);
+      } else {
+        return 'No OAuth2 token cached for this request. Use Get New Access Token.';
+      }
+      if (opts.tokenStore) await opts.tokenStore.store(key, serializeOAuth2Cache(tokens));
+    } catch (e: any) {
+      return e.message || String(e);
+    }
+  }
+  const access = (tokens?.accessToken || '').replace(/[\r\n]+/g, '').trim();
+  if (!access) return 'OAuth2 token response had no access_token';
+  headers['authorization'] = `Bearer ${access}`;
+  return null;
+}
+
+export async function oauth2Refresh(
+  refreshUrl: string, refreshToken: string, clientId: string | undefined,
+  clientSecret: string | undefined, timeoutMs = 15000
+): Promise<OAuth2Tokens> {
+  const params = new URLSearchParams();
+  params.set('grant_type', 'refresh_token');
+  params.set('refresh_token', refreshToken);
+  if (clientId) params.set('client_id', clientId);
+  const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
+  if (clientId && clientSecret) headers['Authorization'] = 'Basic ' + Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+  const resp = await axios.post(refreshUrl, params.toString(), { headers, timeout: timeoutMs, validateStatus: () => true });
+  if (resp.status >= 400) {
+    throw new Error(`Token endpoint returned ${resp.status}: ${String(typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data)).slice(0, 300)}`);
+  }
+  return tokensFromBody(resp.data);
 }
 
 function tokensFromBody(data: any): OAuth2Tokens {
