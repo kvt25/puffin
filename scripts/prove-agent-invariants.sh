@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Prove each agent-invariant check fails on a reconstructed past mistake, then
-# that the live repo passes. Same checker as yarn check:agents / yarn test.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -29,6 +27,8 @@ run_fail lockfile scripts/fixtures/agent-mistakes/npm-lockfile \
   "package-lock.json with yarn (removed in PR #5/#6)"
 run_fail escapes scripts/fixtures/agent-mistakes/webview-nested-escapes \
   "nested template newline escapes in webview JS (c27436f^)"
+run_fail reinstall scripts/fixtures/agent-mistakes/missing-reinstall \
+  "yarn reinstall script and rule removed"
 
 echo ""
 echo "== proof (expect PASS): live repo =="

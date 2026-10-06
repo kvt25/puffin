@@ -1,18 +1,10 @@
 'use strict';
-const { read, exists, isRepoRoot } = require('./lib');
+const { read, exists } = require('./lib');
 
-/**
- * Reload Window vs yarn reinstall (c27436f, .cursor/rules/reinstall-vscode.mdc).
- * Cannot lint agent speech; keep the script and alwaysApply rule present.
- */
 module.exports = {
   id: 'reinstall',
   name: 'reinstall after changes',
   run(fail, pass) {
-    if (!isRepoRoot()) {
-      pass('reinstall script check skipped for fixture root');
-      return;
-    }
     if (!exists('scripts/reinstall-vscode.sh')) {
       fail('scripts/reinstall-vscode.sh missing — after src/ changes run yarn reinstall (Reload Window is not enough); see .cursor/rules/reinstall-vscode.mdc');
     } else {
