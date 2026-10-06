@@ -24,10 +24,10 @@ When the operator corrects a repeated mistake, fix it at the highest level that 
 
 | Rule | Enforced by | Level | Why not higher |
 | --- | --- | --- | --- |
-| Do not leave `thunder-pro` / `Thunder Pro` / `kienvo/thunder` product paths after rebrand | `yarn check:agents` (`scripts/agent-invariants/thunder.js`) | Lint/CI | Brand strings are scattered docs/URLs; no single owner module to hide |
+| Do not leave `thunder-pro`, `Thunder Pro`, or `kienvo/thunder` product paths after rebrand. Allowed to name the ban: `CHANGELOG.md`, `AGENTS.md`, `scripts/agent-invariants/thunder.js`, `scripts/prove-agent-invariants.sh`. | `yarn check:agents` (`scripts/agent-invariants/thunder.js`) | Lint/CI | Brand strings are scattered docs/URLs; no single owner module to hide |
 | Do not restore Thunder Client or Postman **import** commands/menus/`src/thunder-client-import.ts` | same (`thunder.js`); Postman **export** `exportToPostmanV21` stays | Lint/CI | Import code was deleted (#5); preventing re-add is a contribute-list check |
 | Keep `#curlBtn` inside `.req-tools` next to `.tabs` (Query/Headers row) | `yarn check:agents` (`curl-tab-row.js`) | Lint/CI | Layout is HTML-in-TS; extracting a layout component would be larger than the bug |
-| Use **yarn** only — no `package-lock.json` | `yarn check:agents` (`yarn-lockfile.js`); `.gitignore` | Lint/CI | Cannot stop `npm install` locally; fail the PR instead |
+| Use **yarn** only. Do not keep a `package-lock.json` next to `yarn.lock`. | `yarn check:agents` (`yarn-lockfile.js`). `.gitignore` ignores `package-lock.json` except `scripts/fixtures/**/package-lock.json`. | Lint/CI | Cannot stop `npm install` locally; fail the PR instead |
 | In webview scripts embedded in TS templates, write `.split('\\n')` / `.join('\\n')` not `'\n'` | `yarn check:agents` (`webview-escapes.js`) | Lint/CI | Ideal fix is extracting client JS out of templates (architecture); not done yet to keep the change small |
 | After code changes that should show in VS Code, run `yarn reinstall` — do not tell the user to Reload Window | `.cursor/rules/reinstall-vscode.mdc` (alwaysApply) + `reinstall.js` keeps script/rule present | Docs + script presence | Cannot lint agent speech; switching to Extension Development Host would change how the operator runs the extension |
 

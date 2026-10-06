@@ -1,18 +1,21 @@
 'use strict';
 const { walk, read, exists } = require('./lib');
 
-/** Leftover Thunder Pro product branding after rebrand (d79a49d, 83a9780). */
 function checkNoThunderProBrand(fail, pass) {
   const banned = [
     { re: /thunder-pro/i, hint: 'use puffin (repo path, package name, or github.com/kvt25/puffin)' },
     { re: /kienvo\/thunder/i, hint: 'use github.com/kvt25/puffin' },
     { re: /Thunder Pro\b/, hint: 'use Puffin' },
   ];
-  const allow = new Set(['CHANGELOG.md', 'AGENTS.md']);
+  const allow = new Set([
+    'CHANGELOG.md',
+    'AGENTS.md',
+    'scripts/agent-invariants/thunder.js',
+    'scripts/prove-agent-invariants.sh',
+  ]);
   const files = walk(require('./lib').ROOT).filter(f =>
     /\.(ts|js|md|json|sh|yml|yaml)$/.test(f)
     && !allow.has(f)
-    && !f.startsWith('scripts/')
   );
   let hits = 0;
   for (const f of files) {
@@ -25,10 +28,9 @@ function checkNoThunderProBrand(fail, pass) {
       }
     }
   }
-  if (hits === 0) pass('no thunder-pro / Thunder Pro product leftovers outside CHANGELOG');
+  if (hits === 0) pass('no thunder-pro, Thunder Pro, or kienvo/thunder product paths outside the brand allowlist');
 }
 
-/** Re-adding removed Thunder Client / Postman import UX (PR #5 / 0b42e04). */
 function checkNoRemovedImportCommands(fail, pass) {
   if (!exists('package.json')) {
     fail('package.json missing');
