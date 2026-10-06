@@ -1,7 +1,6 @@
 'use strict';
 const { exists, isRepoRoot } = require('./lib');
 
-/** package-lock.json reintroduced while yarn is the package manager (PR #5/#6). */
 module.exports = {
   id: 'lockfile',
   name: 'yarn-only lockfile',

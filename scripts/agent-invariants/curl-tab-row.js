@@ -1,7 +1,6 @@
 'use strict';
 const { read, exists } = require('./lib');
 
-/** cURL moved off the Query/Headers tab row (ffea627 → c9ae173; also PR #1). */
 module.exports = {
   id: 'curl',
   name: 'cURL on tab row',

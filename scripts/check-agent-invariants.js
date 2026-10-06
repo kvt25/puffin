@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-/**
- * Agent invariant checks for Puffin.
- * Same command locally (`yarn check:agents`) and from `yarn test`.
- * Error messages name the file / pattern to use instead.
- *
- * CHECK_ROOT=<dir>  scan a fixture tree (proofs against past mistakes)
- * CHECK_ONLY=<id>   thunder|curl|lockfile|escapes|reinstall
- */
 'use strict';
 
 const path = require('path');
