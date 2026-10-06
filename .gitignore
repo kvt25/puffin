@@ -5,3 +5,6 @@ out/
 .vscode-test/
 .cursor/hook-logs/
 package-lock.json
+
+# Past-mistake fixtures may include a sample package-lock.json
+!scripts/fixtures/**/package-lock.json
