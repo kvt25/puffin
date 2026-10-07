@@ -1,0 +1,9 @@
+{
+  "name": "puffin",
+  "contributes": {
+    "commands": []
+  },
+  "scripts": {
+    "reinstall": "bash scripts/reinstall-vscode.sh"
+  }
+}

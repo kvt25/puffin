@@ -1,0 +1,18 @@
+{
+  "name": "puffin",
+  "contributes": {
+    "commands": [
+      {
+        "command": "puffin.importPostman",
+        "title": "Import Postman Collection / Environment"
+      },
+      {
+        "command": "puffin.importThunderClient",
+        "title": "Import from Thunder Client"
+      }
+    ]
+  },
+  "scripts": {
+    "reinstall": "bash scripts/reinstall-vscode.sh"
+  }
+}

@@ -5,3 +5,4 @@ out/
 .vscode-test/
 .cursor/hook-logs/
 package-lock.json
+!scripts/fixtures/**/package-lock.json

@@ -1,7 +1,7 @@
 {
   "name": "puffin",
   "displayName": "Puffin",
-  "description": "Lightweight REST client for VS Code — free unlimited HTTP collections, envs, scripts and runner. Pro: WebSocket/SSE/gRPC, CLI/CI, Git-native sync, data-driven runs, OpenAPI, BYOK AI.",
+  "description": "Lightweight REST client for VS Code \u2014 free unlimited HTTP collections, envs, scripts and runner. Pro: WebSocket/SSE/gRPC, CLI/CI, Git-native sync, data-driven runs, OpenAPI, BYOK AI.",
   "version": "1.0.0",
   "publisher": "kienvo",
   "private": false,
@@ -40,9 +40,9 @@
     "Other",
     "Testing"
   ],
-      "activationEvents": [
-        "onLanguage:http"
-      ],
+  "activationEvents": [
+    "onLanguage:http"
+  ],
   "main": "./out/extension.js",
   "bin": {
     "puffin": "./out/cli.js"
@@ -135,7 +135,7 @@
       },
       {
         "command": "puffin.moveRequest",
-        "title": "Move Request to Collection/Folder…",
+        "title": "Move Request to Collection/Folder\u2026",
         "category": "Puffin"
       },
       {
@@ -322,8 +322,14 @@
     "languages": [
       {
         "id": "http",
-        "aliases": ["HTTP", "REST"],
-        "extensions": [".http", ".rest"]
+        "aliases": [
+          "HTTP",
+          "REST"
+        ],
+        "extensions": [
+          ".http",
+          ".rest"
+        ]
       }
     ],
     "languageModelTools": [
@@ -333,7 +339,10 @@
         "toolReferenceName": "puffinGetCapabilities",
         "modelDescription": "Return the Puffin draft-bundle schema, supported body types, checks, and integration limits. Does not read secrets or send requests.",
         "userDescription": "Read which Puffin draft bundles this editor can stage.",
-        "inputSchema": { "type": "object", "properties": {} }
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
       },
       {
         "name": "puffin_getContext",
@@ -341,7 +350,10 @@
         "toolReferenceName": "puffinGetContext",
         "modelDescription": "Return the selected local environment, tenant, collection revisions, opaque auth references, request summaries (id, name, method, folder path, unresolved URL, header names), and environment variable names with a secret flag. Never returns secret values, history, or request bodies.",
         "userDescription": "Read the local Puffin environment and collection revisions.",
-        "inputSchema": { "type": "object", "properties": {} }
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
       },
       {
         "name": "puffin_listRequests",
@@ -352,7 +364,10 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "collectionId": { "type": "string", "description": "Optional collection id. Omit to list every collection." }
+            "collectionId": {
+              "type": "string",
+              "description": "Optional collection id. Omit to list every collection."
+            }
           }
         }
       },
@@ -364,7 +379,9 @@
         "userDescription": "Stage a Puffin request draft for review.",
         "inputSchema": {
           "type": "object",
-          "required": ["bundle"],
+          "required": [
+            "bundle"
+          ],
           "properties": {
             "bundle": {
               "type": "object",
@@ -381,10 +398,17 @@
         "userDescription": "Open a staged Puffin draft for review.",
         "inputSchema": {
           "type": "object",
-          "required": ["draftId", "revision"],
+          "required": [
+            "draftId",
+            "revision"
+          ],
           "properties": {
-            "draftId": { "type": "string" },
-            "revision": { "type": "number" }
+            "draftId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "number"
+            }
           }
         }
       },
@@ -396,9 +420,13 @@
         "userDescription": "Check whether a Puffin draft was applied or is still in review.",
         "inputSchema": {
           "type": "object",
-          "required": ["reviewId"],
+          "required": [
+            "reviewId"
+          ],
           "properties": {
-            "reviewId": { "type": "string" }
+            "reviewId": {
+              "type": "string"
+            }
           }
         }
       },
@@ -410,9 +438,13 @@
         "userDescription": "Read the redacted result of a Puffin run.",
         "inputSchema": {
           "type": "object",
-          "required": ["runId"],
+          "required": [
+            "runId"
+          ],
           "properties": {
-            "runId": { "type": "string" }
+            "runId": {
+              "type": "string"
+            }
           }
         }
       }
@@ -495,7 +527,9 @@
         },
         "puffin.insecureHosts": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "description": "Hostnames that skip TLS verification (exact host, or *.example.com). Other hosts still use puffin.strictSSL."
         },
@@ -555,7 +589,11 @@
         },
         "puffin.aiProvider": {
           "type": "string",
-          "enum": ["openai", "anthropic", "custom"],
+          "enum": [
+            "openai",
+            "anthropic",
+            "custom"
+          ],
           "default": "openai",
           "description": "AI provider for Pro BYOK features (explain response, generate tests)."
         },
@@ -609,10 +647,12 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -w -p ./",
-    "test": "yarn compile && node src/test/runTests.js",
+    "test": "yarn compile && node src/test/runTests.js && yarn check:agents",
     "package": "vsce package",
     "reinstall": "bash scripts/reinstall-vscode.sh",
-    "cli": "yarn compile && node out/cli.js"
+    "cli": "yarn compile && node out/cli.js",
+    "check:agents": "node scripts/check-agent-invariants.js",
+    "prove:agents": "bash scripts/prove-agent-invariants.sh"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.6",
