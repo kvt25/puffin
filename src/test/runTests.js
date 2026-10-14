@@ -950,6 +950,8 @@ async function main() {
   console.log('\n== response find ==');
   await require('./responseFind')(test);
 
+  await require('./runnerCli')(test);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) {
     for (const f of failures) console.error(`FAILED: ${f.name}\n`, f.e);
