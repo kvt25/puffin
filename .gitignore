@@ -6,3 +6,8 @@ out/
 .cursor/hook-logs/
 package-lock.json
 !scripts/fixtures/**/package-lock.json
+.env
+.env.*
+!.env.example
+.dev.vars
+worker/.dev.vars
