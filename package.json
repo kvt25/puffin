@@ -665,7 +665,7 @@
     "typescript": "^5.4.0"
   },
   "dependencies": {
-    "@grpc/grpc-js": "^1.14.4",
+    "@grpc/grpc-js": "^1.14.6",
     "@grpc/proto-loader": "^0.8.1",
     "axios": "^1.7.2",
     "hawk": "^9.0.1",
@@ -674,5 +674,8 @@
     "socks-proxy-agent": "^8.0.3",
     "ws": "^8.21.3",
     "yaml": "^2.9.0"
+  },
+  "resolutions": {
+    "ip-address": "^10.7.4"
   }
 }
