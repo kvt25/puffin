@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Response chaining: in the Pretty JSON view or response headers, click a value and choose Save as variable. Puffin stores the JSON path or header name on the request and refreshes that environment or collection variable on every send, folder run, and `puffin run`. New environment keys are added to every environment
 - OAuth 2 sends `Authorization: Bearer` from a token cached in Secret Storage for that request, and refreshes it with `refreshTokenUrl` when the access token expires
 - `pm.environment.set` writes are saved on the active or linked environment. Secret keys stay in Secret Storage. `pm.environment.unset` removes the key
 - Agent context and `puffin_listRequests` list request ids, names, methods, folder paths, unresolved URL templates, header names, and environment variable names with a secret flag. Values, bodies, and history stay out

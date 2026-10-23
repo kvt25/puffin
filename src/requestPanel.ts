@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { normalizeExtracts } from './extract';
 import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, genId, now } from './models';
 import { LicenseState } from './license';
 import { UI_CSS } from './uiTheme';
@@ -554,6 +555,46 @@ ${UI_CSS}
   .test-line { padding:3px 0; font-size:13px; }
   .pass::before { content:'✓ '; color: var(--vscode-testing-iconPassed, #3fb950); }
   .fail::before { content:'✕ '; color: var(--vscode-testing-iconFailed, #f85149); }
+  .resp-pane { position: relative; }
+  .extract-block { flex-shrink: 0; margin: 0 0 8px; }
+  .extract-head { font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; opacity: .62; margin: 0 0 4px; }
+  .extract-list { display: flex; flex-direction: column; gap: 4px; }
+  .extract-empty { font-size: 12px; margin: 2px 0 6px; }
+  .extract-row {
+    display: flex; align-items: center; gap: 8px; min-width: 0;
+    padding: 4px 8px; border-radius: 8px; background: var(--tl-fill); font-size: 12px;
+  }
+  .extract-row.off { opacity: .45; }
+  .extract-row .extract-name { font-weight: 650; flex: 0 0 auto; }
+  .extract-row .extract-path {
+    font-family: var(--vscode-editor-font-family, monospace); opacity: .8;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  }
+  .extract-row .extract-scope { opacity: .6; flex: 0 0 auto; }
+  .extract-row .spacer { flex: 1; }
+  .extract-row button { padding: 2px 8px; font-size: 11px; }
+  .j-pick { border-radius: 3px; cursor: pointer; }
+  .j-pick:hover, .j-pick:focus-visible {
+    background: color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 24%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 70%, transparent);
+  }
+  .pick-hint {
+    position: absolute; z-index: 30; pointer-events: none; white-space: nowrap;
+    padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 650;
+    background: var(--vscode-button-background, #0e639c);
+    color: var(--vscode-button-foreground, #fff);
+    box-shadow: 0 4px 12px rgba(0,0,0,.28);
+  }
+  .extract-prompt {
+    position: absolute; z-index: 31; width: 260px; padding: 10px 12px;
+    border-radius: 10px; border: 1px solid var(--tl-border);
+    background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background, #252526));
+    box-shadow: 0 10px 28px rgba(0,0,0,.32);
+  }
+  .extract-prompt-title { font-weight: 650; font-size: 12.5px; margin-bottom: 8px; }
+  .extract-prompt label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; margin-bottom: 8px; }
+  .extract-prompt input, .extract-prompt select { width: 100%; }
+  .h-name { color: var(--vscode-debugTokenExpression-name, #9cdcfe); }
 </style>
 </head>
 <body>
@@ -804,12 +845,30 @@ ${UI_CSS}
   <h3>Assertions <span class="muted">(saved checks — status, or JSON Pointer exists / type / equals)</span></h3>
   <table class="kv" id="assert-table"><tbody></tbody></table>
   <div class="row" style="margin-top:6px"><button type="button" class="secondary" id="add-assert">Add assertion</button></div>
+  <h3>Extracts <span class="muted">(saved from the response — refreshed on every send)</span></h3>
+  <div id="extract-list-scripts" class="extract-list"></div>
 </div>
 </div>
 
 <div class="splitter" id="splitter" role="separator" aria-orientation="${layout === 'right' ? 'vertical' : 'horizontal'}" title="Drag to resize"></div>
 
 <div class="resp-pane" id="resp-pane">
+  <div id="pick-hint" class="pick-hint hidden" role="tooltip">Save as variable</div>
+  <div id="extract-prompt" class="extract-prompt hidden" role="dialog" aria-label="Save as variable">
+    <div class="extract-prompt-title" id="extract-title">Save as variable</div>
+    <label>Name<input id="extract-name" type="text" spellcheck="false" autocomplete="off"></label>
+    <label>Scope
+      <select id="extract-scope">
+        <option value="environment">Active environment</option>
+        <option value="collection">Collection</option>
+      </select>
+    </label>
+    <label><span id="extract-path-label">Path</span><input id="extract-path" type="text" spellcheck="false" autocomplete="off"></label>
+    <div class="row">
+      <button type="button" id="extract-ok">Save</button>
+      <button type="button" class="ghost" id="extract-cancel">Cancel</button>
+    </div>
+  </div>
   <div class="resp-head">Response <span id="resp-badge"></span>
     <span style="flex:1"></span>
     <button class="ghost hidden" id="ai-explain" title="AI: explain this response (Pro)">Explain</button>
@@ -851,6 +910,10 @@ ${UI_CSS}
         <button type="button" class="ghost" id="resp-copy" title="Copy this response view. Triple-click the body to copy.">Copy</button>
       </div>
     </div>
+    <div id="extract-block" class="extract-block hidden">
+      <div class="extract-head">Extracts</div>
+      <div id="extract-list" class="extract-list"></div>
+    </div>
     <pre class="body-view" id="rv-body"></pre>
     <pre class="body-view hidden" id="rv-raw"></pre>
     <pre class="body-view hidden" id="rv-headers"></pre>
@@ -867,6 +930,8 @@ ${UI_CSS}
   const $ = (id) => document.getElementById(id);
   let currentRequest = null;
   let lastResponse = null;
+  let extractRows = [];
+  let extractDraft = null;
   let currentLicense = { tier: 'free' };
   function isProLic() { return currentLicense.tier === 'pro' || currentLicense.tier === 'trial'; }
 
@@ -1066,6 +1131,9 @@ ${UI_CSS}
         binaryPath: mode === 'binary' ? $('binary-path').value : undefined
       },
       assertions: readAssertions(),
+      extracts: extractRows.map(function (row) {
+        return { id: row.id, name: row.name, scope: row.scope, source: row.source, path: row.path, enabled: row.enabled !== false };
+      }),
       insecure: !!(currentRequest && currentRequest.insecure),
       auth: collectAuth(),
       ws: collectWs(),
@@ -1326,6 +1394,7 @@ ${UI_CSS}
     kvTable('form-table', b.mode === 'form' ? (b.form || []) : []);
     loadMultipart(b.mode === 'multipart' ? (b.multipart || []) : []);
     loadAssertions(req.assertions || []);
+    loadExtracts(req.extracts || []);
     fillExamples(req.examples || []);
     syncBodyEditors();
     scheduleVarPreview();
@@ -1542,6 +1611,7 @@ ${UI_CSS}
     });
   });
   $('resp-pane').addEventListener('mousedown', function (e) {
+    if (e.target && e.target.closest && (e.target.closest('.j-pick') || e.target.closest('#extract-prompt') || e.target.closest('.extract-list') || e.target.closest('#pick-hint'))) return;
     if (e.detail === 3 && e.button === 0) {
       const el = visibleResponseEl();
       const area = $('resp-area');
@@ -1585,9 +1655,307 @@ ${UI_CSS}
     applyScopedSelectAll();
   });
   function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function escAttr(s){ return esc(s).replace(/"/g, '&quot;'); }
   function prettyJson(text){
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return null; }
   }
+  function suggestVarName(key) {
+    const cleaned = String(key || '').trim().replace(/[^\\w.$-]+/g, '').replace(/^\\.+/, '');
+    return cleaned || 'value';
+  }
+  function isIdentKey(key) {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
+  }
+  function joinJsonPath(path, key) {
+    if (typeof key === 'number') return path + '[' + key + ']';
+    if (isIdentKey(key)) return path ? path + '.' + key : key;
+    return path + '[' + JSON.stringify(String(key)) + ']';
+  }
+  function pickWrap(path, key, inner) {
+    const name = typeof key === 'number' ? '' : String(key || '');
+    return '<span class="j-pick" role="button" tabindex="0" data-source="json" data-path="' + escAttr(path) + '" data-name="' + escAttr(name) + '">' + inner + '</span>';
+  }
+  function printJsonValue(value, path, indent, key) {
+    const pad = function (n) { return '  '.repeat(n); };
+    if (value === null) return pickWrap(path, key, '<span class="j-null">null</span>');
+    const kind = typeof value;
+    if (kind === 'string') return pickWrap(path, key, '<span class="j-str">' + highlightVars(esc(JSON.stringify(value))) + '</span>');
+    if (kind === 'number') return pickWrap(path, key, '<span class="j-num">' + esc(String(value)) + '</span>');
+    if (kind === 'boolean') return pickWrap(path, key, '<span class="j-bool">' + (value ? 'true' : 'false') + '</span>');
+    if (Array.isArray(value)) {
+      if (!value.length) return '<span class="j-punct">[]</span>';
+      let out = '<span class="j-punct">[</span>\\n';
+      for (let i = 0; i < value.length; i++) {
+        out += pad(indent + 1) + printJsonValue(value[i], joinJsonPath(path, i), indent + 1, i);
+        if (i < value.length - 1) out += '<span class="j-punct">,</span>';
+        out += '\\n';
+      }
+      out += pad(indent) + '<span class="j-punct">]</span>';
+      return out;
+    }
+    if (kind === 'object') {
+      const keys = Object.keys(value);
+      if (!keys.length) return '<span class="j-punct">{}</span>';
+      let out = '<span class="j-punct">{</span>\\n';
+      for (let i = 0; i < keys.length; i++) {
+        const childKey = keys[i];
+        out += pad(indent + 1) + '<span class="j-key">' + highlightVars(esc(JSON.stringify(childKey))) + '</span><span class="j-punct">: </span>';
+        out += printJsonValue(value[childKey], joinJsonPath(path, childKey), indent + 1, childKey);
+        if (i < keys.length - 1) out += '<span class="j-punct">,</span>';
+        out += '\\n';
+      }
+      out += pad(indent) + '<span class="j-punct">}</span>';
+      return out;
+    }
+    return esc(String(value));
+  }
+  function renderPickableJson(text) {
+    if (!text || text.length > 500000) return null;
+    let data;
+    try { data = JSON.parse(text); } catch { return null; }
+    if (data === null || typeof data !== 'object') return printJsonValue(data, '$', 0, 'value');
+    return printJsonValue(data, '', 0, undefined);
+  }
+  function renderHeaderView(headers) {
+    return Object.entries(headers || {}).map(function (pair) {
+      const name = pair[0];
+      const value = pair[1];
+      return '<span class="h-name">' + esc(name) + '</span>: <span class="j-pick" role="button" tabindex="0" data-source="header" data-path="' + escAttr(name) + '" data-name="' + escAttr(name) + '">' + esc(String(value)) + '</span>';
+    }).join('\\n');
+  }
+  function scopeLabel(scope) {
+    return scope === 'collection' ? 'Collection' : 'Active environment';
+  }
+  function genExtractId() {
+    return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  }
+  function loadExtracts(rows) {
+    extractRows = (rows || []).map(function (row) {
+      return { id: row.id || genExtractId(), name: row.name, scope: row.scope || 'environment', source: row.source, path: row.path, enabled: row.enabled !== false };
+    });
+    paintExtracts();
+  }
+  function paintExtractHost(host, rows) {
+    if (!host) return;
+    host.innerHTML = '';
+    if (!rows.length) {
+      if (host.id === 'extract-list-scripts') {
+        const empty = document.createElement('div');
+        empty.className = 'muted extract-empty';
+        empty.textContent = 'No extracts yet. Click a response value or header to save one.';
+        host.appendChild(empty);
+      }
+      return;
+    }
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = 'extract-row' + (row.enabled === false ? ' off' : '');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = row.enabled !== false;
+      box.title = 'Enabled';
+      box.addEventListener('change', function () {
+        row.enabled = box.checked;
+        commitExtracts();
+      });
+      const name = document.createElement('span');
+      name.className = 'extract-name';
+      name.textContent = row.name;
+      const arrow = document.createElement('span');
+      arrow.className = 'extract-scope';
+      arrow.textContent = '←';
+      const path = document.createElement('span');
+      path.className = 'extract-path';
+      path.textContent = (row.source === 'header' ? 'header ' : 'json ') + row.path;
+      path.title = (row.source === 'header' ? 'Header ' : 'JSON path ') + row.path;
+      const scope = document.createElement('span');
+      scope.className = 'extract-scope';
+      scope.textContent = scopeLabel(row.scope);
+      const spacer = document.createElement('span');
+      spacer.className = 'spacer';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'ghost';
+      edit.textContent = 'Edit';
+      edit.addEventListener('click', function () { openExtractPrompt(edit, row); });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'del ghost';
+      del.textContent = '✕';
+      del.title = 'Delete extract';
+      del.addEventListener('click', function () {
+        extractRows = extractRows.filter(function (item) { return item.id !== row.id; });
+        commitExtracts();
+      });
+      line.appendChild(box);
+      line.appendChild(name);
+      line.appendChild(arrow);
+      line.appendChild(path);
+      line.appendChild(scope);
+      line.appendChild(spacer);
+      line.appendChild(edit);
+      line.appendChild(del);
+      host.appendChild(line);
+    }
+  }
+  function paintExtracts() {
+    const block = $('extract-block');
+    if (block) block.classList.toggle('hidden', extractRows.length === 0);
+    paintExtractHost($('extract-list'), extractRows);
+    paintExtractHost($('extract-list-scripts'), extractRows);
+  }
+  function commitExtracts() {
+    if (currentRequest) currentRequest.extracts = extractRows.map(function (row) {
+      return { id: row.id, name: row.name, scope: row.scope, source: row.source, path: row.path, enabled: row.enabled !== false };
+    });
+    paintExtracts();
+    vscode.postMessage({ type: 'save', request: collect() });
+    if ($('saveBtn')) $('saveBtn').disabled = true;
+    if ($('dirty-hint')) $('dirty-hint').textContent = '';
+  }
+  function hidePickHint() {
+    const hint = $('pick-hint');
+    if (hint) hint.classList.add('hidden');
+  }
+  function showPickHint(el) {
+    const hint = $('pick-hint');
+    const pane = $('resp-pane');
+    if (!hint || !pane || !el) return;
+    const paneBox = pane.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    hint.classList.remove('hidden');
+    const hintW = hint.offsetWidth;
+    const hintH = hint.offsetHeight;
+    let left = box.right - paneBox.left + 6;
+    let top = box.top - paneBox.top + (box.height - hintH) / 2;
+    if (left + hintW > paneBox.width - 8) {
+      left = Math.max(8, box.left - paneBox.left);
+      top = box.top - paneBox.top - hintH - 4;
+    }
+    if (top < 4) top = box.bottom - paneBox.top + 4;
+    hint.style.top = Math.max(4, top) + 'px';
+    hint.style.left = Math.max(4, left) + 'px';
+  }
+  function closeExtractPrompt() {
+    extractDraft = null;
+    const prompt = $('extract-prompt');
+    if (prompt) prompt.classList.add('hidden');
+  }
+  function openExtractPrompt(anchor, draft) {
+    extractDraft = {
+      id: draft.id || '',
+      source: draft.source || 'json',
+      path: draft.path || '',
+      name: draft.name || suggestVarName(draft.name),
+      scope: draft.scope || 'environment'
+    };
+    $('extract-title').textContent = draft.id ? 'Edit extract' : 'Save as variable';
+    $('extract-name').value = draft.id ? draft.name : suggestVarName(draft.name);
+    $('extract-scope').value = extractDraft.scope;
+    $('extract-path').value = extractDraft.path;
+    $('extract-path-label').textContent = extractDraft.source === 'header' ? 'Header' : 'Path';
+    const prompt = $('extract-prompt');
+    const pane = $('resp-pane');
+    prompt.classList.remove('hidden');
+    hidePickHint();
+    const paneBox = pane.getBoundingClientRect();
+    const box = anchor.getBoundingClientRect();
+    const width = prompt.offsetWidth || 260;
+    const height = prompt.offsetHeight || 180;
+    let top = box.bottom - paneBox.top + 6;
+    if (top + height > paneBox.height - 8) top = Math.max(8, box.top - paneBox.top - height - 6);
+    let left = box.left - paneBox.left;
+    if (left + width > paneBox.width - 8) left = Math.max(8, paneBox.width - width - 8);
+    prompt.style.top = Math.max(8, top) + 'px';
+    prompt.style.left = Math.max(8, left) + 'px';
+    $('extract-name').focus();
+    $('extract-name').select();
+  }
+  function saveExtractPrompt() {
+    if (!extractDraft) return;
+    const name = suggestVarName($('extract-name').value);
+    const path = $('extract-path').value.trim();
+    const scope = $('extract-scope').value === 'collection' ? 'collection' : 'environment';
+    if (!path) {
+      $('extract-path').focus();
+      return;
+    }
+    if (!name) {
+      $('extract-name').focus();
+      return;
+    }
+    if (extractDraft.id) {
+      const row = extractRows.find(function (item) { return item.id === extractDraft.id; });
+      if (row) {
+        row.name = name;
+        row.path = path;
+        row.scope = scope;
+        row.enabled = true;
+      }
+    } else {
+      const existing = extractRows.find(function (item) { return item.source === extractDraft.source && item.path === path; });
+      if (existing) {
+        existing.name = name;
+        existing.scope = scope;
+        existing.enabled = true;
+      } else {
+        extractRows.push({ id: genExtractId(), name: name, path: path, scope: scope, source: extractDraft.source, enabled: true });
+      }
+    }
+    closeExtractPrompt();
+    commitExtracts();
+  }
+  $('extract-ok').addEventListener('click', saveExtractPrompt);
+  $('extract-cancel').addEventListener('click', closeExtractPrompt);
+  $('extract-name').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); saveExtractPrompt(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeExtractPrompt(); }
+  });
+  $('extract-path').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); saveExtractPrompt(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeExtractPrompt(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    const prompt = $('extract-prompt');
+    if (!prompt || prompt.classList.contains('hidden')) return;
+    e.preventDefault();
+    closeExtractPrompt();
+  }, true);
+  $('resp-area').addEventListener('click', function (e) {
+    const pick = e.target && e.target.closest && e.target.closest('.j-pick');
+    if (!pick) return;
+    e.preventDefault();
+    openExtractPrompt(pick, { source: pick.dataset.source, path: pick.dataset.path, name: pick.dataset.name });
+  });
+  $('resp-area').addEventListener('keydown', function (e) {
+    const pick = e.target && e.target.closest && e.target.closest('.j-pick');
+    if (!pick) return;
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    openExtractPrompt(pick, { source: pick.dataset.source, path: pick.dataset.path, name: pick.dataset.name });
+  });
+  $('resp-area').addEventListener('mouseover', function (e) {
+    const pick = e.target && e.target.closest && e.target.closest('.j-pick');
+    if (pick) showPickHint(pick);
+  });
+  $('resp-area').addEventListener('mouseout', function (e) {
+    const pick = e.target && e.target.closest && e.target.closest('.j-pick');
+    if (!pick) return;
+    const next = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.j-pick');
+    if (next) return;
+    hidePickHint();
+  });
+  $('resp-area').addEventListener('focusin', function (e) {
+    const pick = e.target && e.target.closest && e.target.closest('.j-pick');
+    if (pick) showPickHint(pick);
+  });
+  document.addEventListener('mousedown', function (e) {
+    const prompt = $('extract-prompt');
+    if (!prompt || prompt.classList.contains('hidden')) return;
+    if (e.target && e.target.closest && (e.target.closest('#extract-prompt') || e.target.closest('.j-pick'))) return;
+    closeExtractPrompt();
+  });
   function highlightVars(html) {
     return html.replace(/\{\{[^}]*\}\}/g, '<span class="j-var">$&</span>');
   }
@@ -1851,12 +2219,16 @@ ${UI_CSS}
       '<span class="muted">' + r.timeMs + ' ms</span>' +
       '<span class="muted">' + fmtSize(r.sizeBytes) + '</span>';
     $('hdr-count').textContent = Object.keys(r.headers).length;
-    const pj = prettyJson(r.bodyText);
-    if (pj !== null) $('rv-body').innerHTML = highlightJson(pj);
-    else if (/^\\s*</.test(r.bodyText || '')) $('rv-body').innerHTML = highlightXml(r.bodyText);
-    else $('rv-body').textContent = r.bodyText;
+    const picked = renderPickableJson(r.bodyText);
+    if (picked !== null) $('rv-body').innerHTML = picked;
+    else {
+      const pj = prettyJson(r.bodyText);
+      if (pj !== null) $('rv-body').innerHTML = highlightJson(pj);
+      else if (/^\\s*</.test(r.bodyText || '')) $('rv-body').innerHTML = highlightXml(r.bodyText);
+      else $('rv-body').textContent = r.bodyText;
+    }
     $('rv-raw').textContent = r.bodyText;
-    $('rv-headers').textContent = Object.entries(r.headers).map(([k,v]) => k + ': ' + v).join('\\n');
+    $('rv-headers').innerHTML = renderHeaderView(r.headers);
     $('rv-timeline').textContent = (payload.timeline || []).map(t => t.label.padEnd(12) + String(t.ms).padStart(6) + ' ms').join('\\n');
     const tr = $('test-results');
     tr.innerHTML = '';
@@ -1882,6 +2254,7 @@ ${UI_CSS}
     for (const id of responseViewIds) $(id).classList.add('hidden');
     const viewId = {pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline', request:'rv-request'}[b.dataset.rv];
     if (viewId && $(viewId)) $(viewId).classList.remove('hidden');
+    hidePickHint();
     refreshResponseFind({ resetIndex: true, scroll: true });
   }));
 
@@ -2521,6 +2894,7 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     body,
     auth,
     assertions: Array.isArray(input?.assertions) ? input.assertions.filter((row: any) => row && (row.status || row.pointer)) : base.assertions,
+    extracts: Array.isArray(input?.extracts) ? normalizeExtracts(input.extracts) : base.extracts,
     examples: Array.isArray(input?.examples) ? input.examples : base.examples,
     insecure: typeof input?.insecure === 'boolean' ? input.insecure : base.insecure,
     scripts: {

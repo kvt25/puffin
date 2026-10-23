@@ -951,6 +951,7 @@ async function main() {
   await require('./responseFind')(test);
 
   await require('./runnerCli')(test);
+  await require('./extracts')(test);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) {

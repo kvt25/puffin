@@ -5,6 +5,7 @@ import { VarEngine, ResolvedVars } from './vars';
 import { runScripts, ScriptContextResult } from './sandbox';
 import { prepareRequest, varsWithInheritance } from './inherit';
 import { evaluateSavedAssertions } from './assertions';
+import { applyExtractWrites, collectExtractWrites } from './extract';
 
 export interface RunnerItemResult {
   requestId: string;
@@ -50,6 +51,8 @@ export interface RunnerRunOptions {
     unsetVars: string[],
     setGlobals: Record<string, string>
   ) => Promise<void>;
+  /** Persist collection-scoped extract writes onto the collection variable list. */
+  onCollectionVars?: (setVars: Record<string, string>) => Promise<void>;
 }
 
 export class CollectionRunner {
@@ -198,6 +201,25 @@ export class CollectionRunner {
             ? evaluateSavedAssertions(res.response.status, res.response.bodyText, stored.assertions)
             : evaluateSavedAssertions(undefined, undefined, stored.assertions);
           testOut = [...testOut, ...extra];
+        }
+
+        if (res.response && stored.extracts?.length) {
+          try {
+            const writes = collectExtractWrites(stored.extracts, {
+              headers: res.response.headers,
+              bodyText: res.response.bodyText
+            });
+            const buckets = applyExtractWrites(sessionVars, runOpts.collection, writes);
+            for (const [key, value] of Object.entries(buckets.environment)) perReqVars.set(key, value);
+            if (runOpts.onScriptVars && Object.keys(buckets.environment).length) {
+              await runOpts.onScriptVars(resolved.env?.id, buckets.environment, [], {});
+            }
+            if (runOpts.onCollectionVars && Object.keys(buckets.collection).length) {
+              await runOpts.onCollectionVars(buckets.collection);
+            }
+          } catch (e: any) {
+            testOut = [...testOut, { name: 'extract', pass: false, error: e.message || String(e) }];
+          }
         }
 
         const passed = testOut.filter(t => t.pass).length;

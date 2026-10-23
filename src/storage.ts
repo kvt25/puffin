@@ -3,6 +3,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { sanitizeRequestExtracts } from './extract';
 import { TLCollection, TLEnvironment, HistoryEntry } from './models';
 
 export interface PersistedData {
@@ -35,13 +36,31 @@ export interface PersistenceAdapter {
 }
 
 export function normalizeData(parsed: any): PersistedData {
+  const collections = Array.isArray(parsed?.collections) ? parsed.collections : [];
+  for (const col of collections) sanitizeExtractTree(col?.root);
   return {
     version: parsed?.version === 2 ? 2 : 1,
-    collections: Array.isArray(parsed?.collections) ? parsed.collections : [],
+    collections,
     environments: Array.isArray(parsed?.environments) ? parsed.environments : [],
     history: Array.isArray(parsed?.history) ? parsed.history : [],
     activeEnvironmentId: parsed?.activeEnvironmentId ?? null
   };
+}
+
+/** Keep saved extract rules. A missing field stays missing. A corrupt field is dropped. */
+function sanitizeExtractTree(node: any): void {
+  if (!node || typeof node !== 'object' || !Array.isArray(node.children)) return;
+  for (const child of node.children) {
+    if (!child || typeof child !== 'object') continue;
+    if (child.kind === 'folder') {
+      sanitizeExtractTree(child);
+      continue;
+    }
+    if (child.extracts === undefined) continue;
+    const cleaned = sanitizeRequestExtracts(child.extracts);
+    if (cleaned === undefined) delete child.extracts;
+    else child.extracts = cleaned;
+  }
 }
 
 // ---------------- single file (Free) ----------------
