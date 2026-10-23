@@ -24,6 +24,7 @@ import { CookieJar, KeyValueStore, loadTlsSettings } from './sender';
 import { CollectionRunner } from './runner';
 import { loadDataRows } from './dataFile';
 import { exitCodeFor, reportToJUnit, reportToJson, reportToSummary } from './runnerReportCli';
+import { RunHistoryStore, RUN_HISTORY_FILENAME, clampRunHistoryLimit, formatHealthReport } from './runHistory';
 import { validateViaWorker, validateOfflineDevKey } from './licenseCore';
 
 class FileKeyValueStore implements KeyValueStore {
@@ -85,11 +86,15 @@ Options:
   --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
   --json <path>            Write JSON report
+  --run-history <path>     Record run history (default: <data-dir>/run-history.json)
+  --run-history-limit <n>  Results kept per request (default 50)
+  --report-flaky           Print flaky and slow requests (does not change the exit code)
   --license-key <key>      Pro license key (or PUFFIN_LICENSE)
   --worker-url <url>       License worker URL (or PUFFIN_WORKER_URL)
   -h, --help               Show this help
 
-Exit code is 1 when any assertion fails or any request errors.`);
+Exit code is 1 when any assertion fails or any request errors.
+--report-flaky never changes that code.`);
 }
 
 async function checkLicense(licenseKey: string, workerUrl: string): Promise<void> {
@@ -138,6 +143,8 @@ async function main(): Promise<number> {
   const insecure = hasFlag(argv, ['--insecure', '-k']);
   const junitPath = argValue(argv, ['--junit']);
   const jsonPath = argValue(argv, ['--json']);
+  const reportFlaky = hasFlag(argv, ['--report-flaky']);
+  const runHistoryLimit = clampRunHistoryLimit(argValue(argv, ['--run-history-limit']));
   const licenseKey = argValue(argv, ['--license-key']) || process.env.PUFFIN_LICENSE || '';
   const workerUrl = argValue(argv, ['--worker-url']) || process.env.PUFFIN_WORKER_URL || '';
 
@@ -145,6 +152,9 @@ async function main(): Promise<number> {
 
   const dataDir = argValue(argv, ['--data-dir']) || process.env.PUFFIN_DATA_DIR || '';
   const dataFilePath = argValue(argv, ['--data-file']) || process.env.PUFFIN_DATA || `./${DEFAULT_DATA_FILENAME}`;
+  const historyFile = resolveRunHistoryPath(dataDir, argValue(argv, ['--run-history']));
+  const runHistory = new RunHistoryStore({ filePath: historyFile, limit: runHistoryLimit, gitignore: true });
+  if (historyFile) await runHistory.load();
   const adapter: PersistenceAdapter = dataDir
     ? new DirectoryAdapter(() => path.resolve(dataDir))
     : new SingleFileAdapter(() => path.resolve(dataFilePath));
@@ -268,12 +278,52 @@ async function main(): Promise<number> {
       await fs.promises.mkdir(path.dirname(path.resolve(jsonPath)), { recursive: true });
       await fs.promises.writeFile(path.resolve(jsonPath), reportToJson(report), 'utf8');
     }
+    if (runHistory.enabled) {
+      const examples = exampleIndex(col.root);
+      await runHistory.recordAll(report.items.map(item => ({
+        requestId: item.requestId,
+        observation: {
+          status: item.result.response?.status,
+          durationMs: item.result.response?.timeMs ?? item.durationMs,
+          error: item.result.error,
+          tests: item.tests,
+          examples: examples.get(item.requestId),
+          responseBody: item.result.response?.bodyText
+        }
+      })));
+    }
     // eslint-disable-next-line no-console
     console.log(reportToSummary(report));
+    if (reportFlaky) {
+      // eslint-disable-next-line no-console
+      console.log(runHistory.enabled
+        ? formatHealthReport(runHistory.reportFor(report.items.map(item => ({ requestId: item.requestId, name: item.name }))))
+        : 'Run history was not recorded. Pass --run-history or use --data-dir.');
+    }
     return exitCodeFor(report);
   } finally {
     process.off('SIGINT', onSigint);
   }
+}
+
+function resolveRunHistoryPath(dataDir: string, explicit: string | undefined): string | undefined {
+  if (explicit && explicit.trim()) return path.resolve(explicit.trim());
+  const fromEnv = (process.env.PUFFIN_RUN_HISTORY || '').trim();
+  if (fromEnv) return path.resolve(fromEnv);
+  if (dataDir.trim()) return path.join(path.resolve(dataDir), RUN_HISTORY_FILENAME);
+  return undefined;
+}
+
+function exampleIndex(folder: TLFolder): Map<string, { status?: number; body?: string; createdAt?: number }[]> {
+  const map = new Map<string, { status?: number; body?: string; createdAt?: number }[]>();
+  const walk = (node: TLFolder) => {
+    for (const child of node.children) {
+      if (isFolder(child)) walk(child);
+      else if (child.examples?.length) map.set(child.id, child.examples);
+    }
+  };
+  walk(folder);
+  return map;
 }
 
 function findFolderByName(folder: TLFolder, name: string): TLFolder | undefined {

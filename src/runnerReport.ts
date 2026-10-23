@@ -1,8 +1,13 @@
 import * as vscode from 'vscode';
 import { RunnerRunReport, failedRequestIds } from './runner';
 import { UI_CSS } from './uiTheme';
+import { RUN_HISTORY_CSS, healthBadgeHtml } from './runHistoryView';
 
-export function showRunnerReport(report: RunnerRunReport, onRerunFailed?: (ids: string[]) => void): void {
+export function showRunnerReport(
+  report: RunnerRunReport,
+  onRerunFailed?: (ids: string[]) => void,
+  health?: Record<string, { flaky: boolean; slow: boolean }>
+): void {
   const failedIds = failedRequestIds(report);
   const panel = vscode.window.createWebviewPanel(
     'puffin.runnerReport',
@@ -15,12 +20,22 @@ export function showRunnerReport(report: RunnerRunReport, onRerunFailed?: (ids: 
   });
 
   const totalTests = report.passed + report.failed;
+  const flaggedIds = new Set<string>();
+  let flakyCount = 0;
+  let slowCount = 0;
+  for (const item of report.items) {
+    if (flaggedIds.has(item.requestId)) continue;
+    flaggedIds.add(item.requestId);
+    if (health?.[item.requestId]?.flaky) flakyCount++;
+    if (health?.[item.requestId]?.slow) slowCount++;
+  }
 
   panel.webview.html = /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8">
 <style>
 ${UI_CSS}
+${RUN_HISTORY_CSS}
   body { padding: 22px 24px; }
   .summary { display:flex; gap:18px; align-items:center; flex-wrap:wrap; margin-bottom:22px; }
   .big { font-size:22px; font-weight:550; letter-spacing:-0.03em; }
@@ -50,12 +65,13 @@ ${UI_CSS}
   </div>
   <div>${report.errors ? `<span class="err">${report.errors} request error(s)</span>` : 'no request errors'}</div>
   <div>total ${(report.totalMs / 1000).toFixed(2)}s</div>
+  <div>${flakyCount} flaky · ${slowCount} slow</div>
   <div style="flex:1"></div>
   ${failedIds.length ? `<div><button id="rerun-failed" type="button">Re-run failed (${failedIds.length})</button></div>` : ''}
 </div>
 
 <table>
-  <thead><tr><th>#</th><th>Request</th><th>Status</th><th>Time</th><th>Size</th><th>Assertions</th><th></th></tr></thead>
+  <thead><tr><th>#</th><th>Request</th><th>Status</th><th>Time</th><th>Size</th><th>Assertions</th><th>Health</th><th></th></tr></thead>
   <tbody>
     ${report.items.map((it, i) => {
       const r = it.result.response;
@@ -74,6 +90,7 @@ ${UI_CSS}
         <td>${it.durationMs} ms</td>
         <td>${r ? fmtBytes(r.sizeBytes) : '—'}</td>
         <td>${tline}${it.tests && it.tests.some(t=>!t.pass) ? '<br>' + it.tests.filter(t=>!t.pass).map(t=>`<span class="fail">✘ ${escapeHtml(t.name)}</span>`).join('<br>') : ''}</td>
+        <td>${healthBadgeHtml(health?.[it.requestId]) || '—'}</td>
         <td><details><summary>detail</summary>
           <pre>[logs]\n${escapeHtml(logs)}</pre>
           <pre>[body]\n${escapeHtml(body || '(none)')}</pre>

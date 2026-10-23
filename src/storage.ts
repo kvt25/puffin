@@ -103,6 +103,20 @@ export interface DirManifest {
 export function manifestPath(dir: string): string { return path.join(dir, 'manifest.json'); }
 export function environmentsPath(dir: string): string { return path.join(dir, 'environments.json'); }
 export function historyPath(dir: string): string { return path.join(dir, 'history.json'); }
+
+/** Append gitignore lines that are not already present. Best-effort. */
+export async function ensureGitignoreEntries(dir: string, names: string[]): Promise<void> {
+  const gi = path.join(dir, '.gitignore');
+  try {
+    const existing = await fs.promises.readFile(gi, 'utf8').catch(() => '');
+    const have = new Set(existing.split('\n').map(line => line.trim()).filter(Boolean));
+    const missing = names.filter(name => name && !have.has(name));
+    if (!missing.length) return;
+    const prefix = existing.length && !existing.endsWith('\n') ? '\n' : '';
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.appendFile(gi, `${prefix}${missing.join('\n')}\n`);
+  } catch { /* best effort */ }
+}
 export function collectionsDir(dir: string): string { return path.join(dir, 'collections'); }
 export function collectionPath(dir: string, id: string): string {
   const safe = id.replace(/[^a-zA-Z0-9-_]/g, '_');
@@ -272,14 +286,7 @@ export async function migrateSingleToDirectory(
   if (opts.backup !== false) {
     await fs.promises.copyFile(singleFilePath, `${singleFilePath}.bak`).catch(() => undefined);
   }
-  // Write a .gitignore suggestion for history (append-only, no dupes)
-  const gi = path.join(dirPath, '.gitignore');
-  try {
-    const existing = await fs.promises.readFile(gi, 'utf8').catch(() => '');
-    if (!existing.split('\n').some(l => l.trim() === 'history.json')) {
-      await fs.promises.appendFile(gi, `${existing.endsWith('\n') || existing === '' ? '' : '\n'}history.json\n`);
-    }
-  } catch { /* best effort */ }
+  await ensureGitignoreEntries(dirPath, ['history.json', 'run-history.json']);
   return { collections: data.collections.length, environments: data.environments.length, history: data.history.length };
 }
 

@@ -952,6 +952,7 @@ async function main() {
 
   await require('./runnerCli')(test);
   await require('./extracts')(test);
+  await require('./runHistory')(test);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) {

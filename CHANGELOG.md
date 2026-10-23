@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Run history keeps the last 50 results per request (setting `puffin.runHistoryLimit`) outside `puffin-data.json`: time, status, duration, pass/fail, failed assertion names, and a contract-drift count. The request History tab shows a duration sparkline and pass/fail dots. Flaky means at least two pass/fail flips in the last 10 runs. Slow means the latest duration is above twice the recent median and above 200ms. Badges show in the collection tree and the runner report. `Puffin: Clear Run History` deletes the file. `puffin run` records history with `--run-history`, `PUFFIN_RUN_HISTORY`, or `run-history.json` under `--data-dir` (git-ignored). `--report-flaky` prints those requests and does not change the exit code
 - Response chaining: in the Pretty JSON view or response headers, click a value and choose Save as variable. Puffin stores the JSON path or header name on the request and refreshes that environment or collection variable on every send, folder run, and `puffin run`. New environment keys are added to every environment
 - OAuth 2 sends `Authorization: Bearer` from a token cached in Secret Storage for that request, and refreshes it with `refreshTokenUrl` when the access token expires
 - `pm.environment.set` writes are saved on the active or linked environment. Secret keys stay in Secret Storage. `pm.environment.unset` removes the key

@@ -3,6 +3,7 @@ import { normalizeExtracts } from './extract';
 import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, genId, now } from './models';
 import { LicenseState } from './license';
 import { UI_CSS } from './uiTheme';
+import { RUN_HISTORY_CSS } from './runHistoryView';
 import { findLiteralMatches, highlightWindow, nearestMatchIndex, RESPONSE_FIND_ALL_MAX, RESPONSE_FIND_MATCH_CAP, RESPONSE_FIND_WINDOW } from './responseFind';
 
 export interface RequestPanelCallbacks {
@@ -23,6 +24,7 @@ export type ResponseLayout = 'bottom' | 'right';
 export class RequestPanelManager {
   private panels = new Map<string, PanelSet>();
   private getLicense: () => LicenseState = () => ({ tier: 'free', cachedAt: 0, lastCheck: 0 });
+  private renderRunHistory: (requestId: string) => string = () => '';
 
   constructor(private ctx: vscode.ExtensionContext) {
     ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
@@ -32,6 +34,10 @@ export class RequestPanelManager {
 
   setLicenseGetter(getter: () => LicenseState): void {
     this.getLicense = getter;
+  }
+
+  setRunHistoryRenderer(renderer: (requestId: string) => string): void {
+    this.renderRunHistory = renderer;
   }
 
   async show(req: TLRequest, callbacks: RequestPanelCallbacks): Promise<void> {
@@ -185,6 +191,14 @@ export class RequestPanelManager {
     await this.safePost(requestId, { type: 'status', status });
   }
 
+  async postRunHistory(requestId: string): Promise<void> {
+    await this.safePost(requestId, { type: 'run-history', html: this.historyHtml(requestId) });
+  }
+
+  async broadcastRunHistory(): Promise<void> {
+    for (const id of [...this.panels.keys()]) await this.postRunHistory(id);
+  }
+
   async postAiTests(requestId: string, code: string): Promise<void> {
     await this.safePost(requestId, { type: 'ai-tests', code });
   }
@@ -214,8 +228,13 @@ export class RequestPanelManager {
       request: req,
       envName: this.envLabel(req),
       license: { tier: lic.tier, daysLeft: lic.daysLeft, email: lic.email },
+      runHistoryHtml: this.historyHtml(req.id),
       ...this.workspaceChrome()
     });
+  }
+
+  private historyHtml(requestId: string): string {
+    try { return this.renderRunHistory(requestId) || ''; } catch { return ''; }
   }
 
   private async broadcastWorkspace(): Promise<void> {
@@ -250,6 +269,7 @@ export class RequestPanelManager {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource ?? "'self'"} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource ?? 'none'};">
 <style>
 ${UI_CSS}
+${RUN_HISTORY_CSS}
   html, body { height:100%; }
   body { overflow: hidden; }
   .shell { display:flex; flex-direction:column; height:100%; padding:14px 16px 10px; user-select:none; -webkit-user-select:none; }
@@ -646,6 +666,7 @@ ${UI_CSS}
   <button type="button" class="tab" data-pane="protocol">Protocol</button>
   <button type="button" class="tab" data-pane="auth">Auth</button>
   <button type="button" class="tab" data-pane="scripts">Scripts</button>
+  <button type="button" class="tab" data-pane="history">History</button>
 </div>
 <div class="action-bar" role="toolbar" aria-label="Request actions">
   <button type="button" id="curlBtn" class="ghost action-btn" title="Copy this request as a cURL command (variables resolved)">cURL</button>
@@ -847,6 +868,10 @@ ${UI_CSS}
   <div class="row" style="margin-top:6px"><button type="button" class="secondary" id="add-assert">Add assertion</button></div>
   <h3>Extracts <span class="muted">(saved from the response — refreshed on every send)</span></h3>
   <div id="extract-list-scripts" class="extract-list"></div>
+</div>
+
+<div class="pane" id="pane-history">
+  <div id="history-root"></div>
 </div>
 </div>
 
@@ -1375,6 +1400,10 @@ ${UI_CSS}
     // nothing dynamic yet; kept for future conditional fields
   }
 
+  function renderRunHistory(html) {
+    const root = $('history-root');
+    if (root) root.innerHTML = html || '';
+  }
   function loadRequest(req) {
     currentRequest = req;
     $('method').value = req.method || 'GET';
@@ -2636,6 +2665,7 @@ ${UI_CSS}
       loadRequest(m.request);
       if (m.envName !== undefined) $('env-label').textContent = m.envName ? 'env: ' + m.envName : '';
       if (m.layout) applyWorkspace(m.layout, m.splitPct);
+      if (typeof m.runHistoryHtml === 'string') renderRunHistory(m.runHistoryHtml);
     } else if (m.type === 'license-changed') {
       if (m.license) { currentLicense = m.license; syncProtocolEditors(); syncAiButtons(); }
     } else if (m.type === 'ai-tests') {
@@ -2647,6 +2677,8 @@ ${UI_CSS}
       document.querySelectorAll('.pane').forEach(x => x.classList.remove('active'));
       document.querySelector('.tab[data-pane="scripts"]').classList.add('active');
       $('pane-scripts').classList.add('active');
+    } else if (m.type === 'run-history') {
+      renderRunHistory(m.html || '');
     } else if (m.type === 'response') {
       renderResponse(m.payload);
     } else if (m.type === 'status') {
