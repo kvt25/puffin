@@ -1,0 +1,37 @@
+--- case: get-query ---
+curl 'https://api.example.com/items?q=a+b' \
+  -H 'Accept: application/json'
+
+--- case: json-post ---
+curl https://api.example.com/items \
+  -H 'Accept: application/json' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{"hello":"world","n":1}'
+
+--- case: multipart-file ---
+curl https://api.example.com/upload \
+  -H 'X-Trace: abc' \
+  -F 'note=hello "world"' -F file=@/tmp/note.txt
+
+--- case: basic-auth ---
+curl https://api.example.com/secure \
+  -u 'al:p w'
+
+--- case: bearer-auth ---
+curl -X DELETE https://api.example.com/items \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer tok'
+
+--- case: custom-headers ---
+curl -X PUT https://api.example.com/items/1 \
+  -H 'X-Request-Id: abc-123' \
+  -H 'Accept: application/json' \
+  -H 'Content-Type: text/plain' \
+  --data-raw hello
+
+--- case: escaping ---
+curl 'https://api.example.com/v1/search?q=a+b%26c%3Dd' \
+  -H 'X-Note: O'\''Brien "hi" \ $HOME `id`' \
+  -H 'X-Empty;' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{"msg":"it'\''s $HOME `id` \n","quote":"say \"hi\""}'

@@ -1,0 +1,191 @@
+--- case: get-query ---
+// Requires OkHttp 4.x (com.squareup.okhttp3:okhttp)
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    OkHttpClient client = new OkHttpClient();
+    Request request = new Request.Builder()
+        .url("https://api.example.com/items?q=a+b")
+        .header("Accept", "application/json")
+        .get()
+        .build();
+    try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.code());
+      ResponseBody responseBody = response.body();
+      System.out.println(responseBody == null ? "" : responseBody.string());
+    }
+  }
+}
+
+--- case: json-post ---
+// Requires OkHttp 4.x (com.squareup.okhttp3:okhttp)
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    OkHttpClient client = new OkHttpClient();
+    RequestBody body = RequestBody.create("{\"hello\":\"world\",\"n\":1}", MediaType.parse("application/json"));
+    Request request = new Request.Builder()
+        .url("https://api.example.com/items")
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .post(body)
+        .build();
+    try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.code());
+      ResponseBody responseBody = response.body();
+      System.out.println(responseBody == null ? "" : responseBody.string());
+    }
+  }
+}
+
+--- case: multipart-file ---
+// Requires OkHttp 4.x (com.squareup.okhttp3:okhttp)
+import java.io.File;
+
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    OkHttpClient client = new OkHttpClient();
+    RequestBody body = new MultipartBody.Builder()
+        .setType(MultipartBody.FORM)
+        .addFormDataPart("note", "hello \"world\"")
+        .addFormDataPart("file", "note.txt",
+            RequestBody.create(new File("/tmp/note.txt"), MediaType.parse("text/plain")))
+        .build();
+    Request request = new Request.Builder()
+        .url("https://api.example.com/upload")
+        .header("X-Trace", "abc")
+        .post(body)
+        .build();
+    try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.code());
+      ResponseBody responseBody = response.body();
+      System.out.println(responseBody == null ? "" : responseBody.string());
+    }
+  }
+}
+
+--- case: basic-auth ---
+// Requires OkHttp 4.x (com.squareup.okhttp3:okhttp)
+import java.nio.charset.StandardCharsets;
+
+import okhttp3.Credentials;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    OkHttpClient client = new OkHttpClient();
+    String username = "al";
+    String password = "p w";
+    Request request = new Request.Builder()
+        .url("https://api.example.com/secure")
+        .header("Authorization", Credentials.basic(username, password, StandardCharsets.UTF_8))
+        .get()
+        .build();
+    try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.code());
+      ResponseBody responseBody = response.body();
+      System.out.println(responseBody == null ? "" : responseBody.string());
+    }
+  }
+}
+
+--- case: bearer-auth ---
+// Requires OkHttp 4.x (com.squareup.okhttp3:okhttp)
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    OkHttpClient client = new OkHttpClient();
+    Request request = new Request.Builder()
+        .url("https://api.example.com/items")
+        .header("Accept", "application/json")
+        .header("Authorization", "Bearer tok")
+        .delete()
+        .build();
+    try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.code());
+      ResponseBody responseBody = response.body();
+      System.out.println(responseBody == null ? "" : responseBody.string());
+    }
+  }
+}
+
+--- case: custom-headers ---
+// Requires OkHttp 4.x (com.squareup.okhttp3:okhttp)
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    OkHttpClient client = new OkHttpClient();
+    RequestBody body = RequestBody.create("hello", MediaType.parse("text/plain"));
+    Request request = new Request.Builder()
+        .url("https://api.example.com/items/1")
+        .header("X-Request-Id", "abc-123")
+        .header("Accept", "application/json")
+        .header("Content-Type", "text/plain")
+        .put(body)
+        .build();
+    try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.code());
+      ResponseBody responseBody = response.body();
+      System.out.println(responseBody == null ? "" : responseBody.string());
+    }
+  }
+}
+
+--- case: escaping ---
+// Requires OkHttp 4.x (com.squareup.okhttp3:okhttp)
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    OkHttpClient client = new OkHttpClient();
+    RequestBody body = RequestBody.create("{\"msg\":\"it's $HOME `id` \\n\",\"quote\":\"say \\\"hi\\\"\"}", MediaType.parse("application/json"));
+    Request request = new Request.Builder()
+        .url("https://api.example.com/v1/search?q=a+b%26c%3Dd")
+        .header("X-Note", "O'Brien \"hi\" \\ $HOME `id`")
+        .header("X-Empty", "")
+        .header("Content-Type", "application/json")
+        .post(body)
+        .build();
+    try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.code());
+      ResponseBody responseBody = response.body();
+      System.out.println(responseBody == null ? "" : responseBody.string());
+    }
+  }
+}

@@ -1,0 +1,237 @@
+--- case: get-query ---
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+)
+
+func main() {
+	req, err := http.NewRequest("GET", "https://api.example.com/items?q=a+b", nil)
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.Status)
+	fmt.Println(string(b))
+}
+
+--- case: json-post ---
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+func main() {
+	body := strings.NewReader("{\"hello\":\"world\",\"n\":1}")
+	req, err := http.NewRequest("POST", "https://api.example.com/items", body)
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.Status)
+	fmt.Println(string(b))
+}
+
+--- case: multipart-file ---
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"os"
+)
+
+func main() {
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("note", "hello \"world\""); err != nil {
+		panic(err)
+	}
+	{
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", "form-data; name=\"file\"; filename=\"note.txt\"")
+		header.Set("Content-Type", "text/plain")
+		part, err := writer.CreatePart(header)
+		if err != nil {
+			panic(err)
+		}
+		file, err := os.Open("/tmp/note.txt")
+		if err != nil {
+			panic(err)
+		}
+		defer file.Close()
+		if _, err = io.Copy(part, file); err != nil {
+			panic(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		panic(err)
+	}
+	req, err := http.NewRequest("POST", "https://api.example.com/upload", &buf)
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("X-Trace", "abc")
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.Status)
+	fmt.Println(string(b))
+}
+
+--- case: basic-auth ---
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+)
+
+func main() {
+	req, err := http.NewRequest("GET", "https://api.example.com/secure", nil)
+	if err != nil {
+		panic(err)
+	}
+	req.SetBasicAuth("al", "p w")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.Status)
+	fmt.Println(string(b))
+}
+
+--- case: bearer-auth ---
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+)
+
+func main() {
+	req, err := http.NewRequest("DELETE", "https://api.example.com/items", nil)
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.Status)
+	fmt.Println(string(b))
+}
+
+--- case: custom-headers ---
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+func main() {
+	body := strings.NewReader("hello")
+	req, err := http.NewRequest("PUT", "https://api.example.com/items/1", body)
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("X-Request-Id", "abc-123")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "text/plain")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.Status)
+	fmt.Println(string(b))
+}
+
+--- case: escaping ---
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+func main() {
+	body := strings.NewReader("{\"msg\":\"it's $HOME `id` \\n\",\"quote\":\"say \\\"hi\\\"\"}")
+	req, err := http.NewRequest("POST", "https://api.example.com/v1/search?q=a+b%26c%3Dd", body)
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("X-Note", "O'Brien \"hi\" \\ $HOME `id`")
+	req.Header.Set("X-Empty", "")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.Status)
+	fmt.Println(string(b))
+}

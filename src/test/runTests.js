@@ -267,9 +267,9 @@ async function main() {
   await test('generates valid snippets for all languages', () => {
     const req = { id: 'r1', name: 't', method: 'POST', url: 'https://api.io/x', headers: [{ key: 'X-Token', value: 't1' }], createdAt: 0, updatedAt: 0 };
     const snippets = generateCode(req, 'https://api.io/x?q=1', { 'x-token': 't1' }, '{"a":1}');
-    assert.ok(snippets.length >= 8, 'expected >=8 languages');
+    assert.strictEqual(snippets.length, 7);
     const labels = snippets.map(s => s.label);
-    for (const want of ['cURL', 'Node Axios', 'Python Requests', 'Go Net/http', 'Java HttpClient', 'PHP curl']) {
+    for (const want of ['cURL', 'Node axios', 'Python requests', 'Go net/http', 'Java HttpClient', 'Java OkHttp', 'JavaScript fetch']) {
       assert.ok(labels.includes(want), `missing ${want}`);
     }
     const curlSnippet = snippets.find(s => s.lang === 'curl');
@@ -759,6 +759,9 @@ async function main() {
 
   const { runAgentBridgeTests } = require('../../out/test/agentBridge');
   await runAgentBridgeTests(test);
+
+  const { runSnippetTests } = require('../../out/test/snippets');
+  await runSnippetTests(test);
 
   console.log('\n== LIVE WS + SSE smoke test ==');
   await test('websocket echo over dispatchRequest', async () => {
