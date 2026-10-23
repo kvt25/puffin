@@ -75,6 +75,7 @@ module.exports = async function runHtmlReportTests(test) {
     assert.ok(html.includes('Pets&lt;/style&gt;'), html);
     assert.equal(html.includes('</script><script>'), false);
     assert.ok(html.includes('id="results"'), html);
+    assert.ok(html.includes('Snapshot check was not run.'), html);
   });
 
   await test('HTML report works without a contract and without run history', () => {
@@ -85,12 +86,62 @@ module.exports = async function runHtmlReportTests(test) {
     }
     const html = reportToHtml(report, { historyRecorded: false });
     assert.ok(html.includes('OpenAPI contract check was not run.'), html);
+    assert.ok(html.includes('Snapshot check was not run.'), html);
     assert.ok(html.includes('Run history was not recorded. Pass --run-history or use --data-dir.'), html);
     assert.equal(html.includes('$.extra'), false);
     assert.equal(html.includes('Flaky / slow: none'), false);
     assert.equal(html.includes(SECRET), false);
     assert.match(html, /data-skipped="0"/);
     assert.ok(html.includes('Login [iter 2]'));
+  });
+
+  await test('HTML report lists snapshot drift from the snapshot test row', () => {
+    const html = reportToHtml({
+      collectionName: 'Demo',
+      startedAt: 0,
+      finishedAt: 20,
+      totalMs: 20,
+      passed: 1,
+      failed: 1,
+      errors: 0,
+      items: [
+        {
+          requestId: 'a',
+          name: 'List',
+          iteration: 1,
+          durationMs: 10,
+          logs: [],
+          tests: [{ name: 'snapshot', pass: true }],
+          result: {
+            request: { method: 'GET', url: 'https://example.test/list' },
+            response: { status: 200, statusText: 'OK', headers: {}, bodyText: '{"ok":true}', timeMs: 10 },
+            timeline: []
+          }
+        },
+        {
+          requestId: 'b',
+          name: 'List',
+          iteration: 2,
+          durationMs: 10,
+          logs: [],
+          tests: [{ name: 'snapshot', pass: false, error: '$.note added: "x"; status changed: expected 200, actual 201' }],
+          result: {
+            request: { method: 'GET', url: 'https://example.test/list' },
+            response: { status: 201, statusText: 'Created', headers: {}, bodyText: '{"ok":true}', timeMs: 10 },
+            timeline: []
+          }
+        }
+      ]
+    });
+    const section = html.slice(html.indexOf('id="snapshot"'), html.indexOf('</main>'));
+    assert.ok(section.includes('Snapshots: 1 matched, 1 drifted'), section);
+    assert.ok(section.includes('List [iter 1]'), section);
+    assert.ok(section.includes('matches snapshot'), section);
+    assert.ok(section.includes('List [iter 2]'), section);
+    assert.ok(section.includes('$.note added'), section);
+    assert.ok(section.includes('status changed: expected 200, actual 201'), section);
+    assert.equal(section.includes('Snapshot check was not run.'), false);
+    assert.equal(html.includes('</script><script>'), false);
   });
 
   await test('recorded history with nothing flaky says none', () => {

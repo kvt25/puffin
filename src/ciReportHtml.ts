@@ -79,6 +79,10 @@ ${CI_REPORT_CSS}
   <h2>OpenAPI contract</h2>
   ${contractHtml(report, secrets)}
 </section>
+<section id="snapshot">
+  <h2>Snapshots</h2>
+  ${snapshotHtml(report, secrets)}
+</section>
 </main>
 <script>
 ${CI_REPORT_JS}
@@ -178,6 +182,27 @@ function contractHtml(report: RunnerRunReport, secrets: string[]): string {
     const lines = contractLines(item.result.contract).map(line => `<li>${text(line, secrets)}</li>`).join('');
     return `<article class="contract-item"><h3>${text(caseName(item), secrets)}</h3><ul>${lines}</ul></article>`;
   }).join('');
+}
+
+/** Drift already lives on the `snapshot` test row produced by `--snapshot`. */
+function snapshotHtml(report: RunnerRunReport, secrets: string[]): string {
+  let matched = 0;
+  let drifted = 0;
+  const cards: string[] = [];
+  for (const item of report.items) {
+    const row = (item.tests || []).find(entry => entry.name === 'snapshot');
+    if (!row) continue;
+    const title = text(caseName(item), secrets);
+    if (row.pass) {
+      matched++;
+      cards.push(`<article class="snapshot-item ok"><h3>${title}</h3><p>matches snapshot</p></article>`);
+    } else {
+      drifted++;
+      cards.push(`<article class="snapshot-item"><h3>${title}</h3><p>${text(row.error || 'drift', secrets)}</p></article>`);
+    }
+  }
+  if (!matched && !drifted) return '<p class="empty">Snapshot check was not run.</p>';
+  return `<p class="sub">Snapshots: ${matched} matched, ${drifted} drifted</p>${cards.join('')}`;
 }
 
 function excerptBlock(label: string, body: string, secrets: string[]): string {
@@ -455,9 +480,9 @@ section { margin-top: 28px; }
 .filters { display: flex; gap: 8px; }
 .filters button { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
 .filters button[aria-pressed="true"] { background: var(--teal); color: #fff; border-color: var(--teal); }
-.failure, .contract-item { background: var(--card); border: 1px solid #f3c7c3; border-left: 4px solid var(--fail); border-radius: 12px; padding: 14px 16px; margin: 0 0 12px; }
-.contract-item { border-color: var(--line); border-left-color: var(--teal); }
-.failure h3, .contract-item h3 { margin: 0 0 8px; font-size: 15px; }
+.failure, .contract-item, .snapshot-item { background: var(--card); border: 1px solid #f3c7c3; border-left: 4px solid var(--fail); border-radius: 12px; padding: 14px 16px; margin: 0 0 12px; }
+.contract-item, .snapshot-item.ok { border-color: var(--line); border-left-color: var(--teal); }
+.failure h3, .contract-item h3, .snapshot-item h3 { margin: 0 0 8px; font-size: 15px; }
 .assertions, .health, .contract-item ul { margin: 8px 0; padding-left: 18px; }
 .error { color: var(--fail); margin: 0 0 8px; }
 .row-line, .muted, .empty { color: var(--muted); }
