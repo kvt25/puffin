@@ -27,11 +27,21 @@ function tool<T>(message: string, run: (input: T) => Promise<unknown> | unknown)
   };
 }
 
+export interface DraftFromChangesInput {
+  diff?: string;
+  refRange?: string;
+  collectionId?: string;
+}
+
 /**
  * Registers the agent tools. Call during activation.
  * If this host has no language-model tool API, registration is a no-op.
+ * `draftFromChanges` runs git and opens review without routeDraft importing vscode.
  */
-export function registerAgentTools(bridge: AgentBridge): vscode.Disposable {
+export function registerAgentTools(
+  bridge: AgentBridge,
+  deps?: { draftFromChanges?: (input: DraftFromChangesInput) => Promise<unknown> | unknown }
+): vscode.Disposable {
   if (!vscode.lm || typeof vscode.lm.registerTool !== 'function') {
     return new vscode.Disposable(() => { /* LM tools are unavailable in this host. */ });
   }
@@ -70,6 +80,13 @@ export function registerAgentTools(bridge: AgentBridge): vscode.Disposable {
         language: input?.language,
         keepPlaceholders: input?.keepPlaceholders
       })
+    )),
+    vscode.lm.registerTool('puffin_draftFromChanges', tool(
+      'Drafting Puffin requests from route changes',
+      (input: DraftFromChangesInput) => {
+        if (!deps?.draftFromChanges) return { ok: false, error: 'Draft from changes is not available.' };
+        return deps.draftFromChanges(input || {});
+      }
     ))
   );
 }

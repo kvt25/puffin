@@ -5,6 +5,7 @@ import { LicenseState } from './license';
 import { SNIPPET_LANGUAGES } from './snippets';
 import { UI_CSS } from './uiTheme';
 import { findLiteralMatches, highlightWindow, nearestMatchIndex, RESPONSE_FIND_ALL_MAX, RESPONSE_FIND_MATCH_CAP, RESPONSE_FIND_WINDOW } from './responseFind';
+import { renderDriftSection } from './contract';
 
 export interface RequestPanelCallbacks {
   onSave(req: TLRequest): Promise<void>;
@@ -609,6 +610,18 @@ ${UI_CSS}
   #undef-hint { margin-left: 8px; color: var(--vscode-errorForeground, #f14c4c); font-size: 12px; }
   .test-results { margin-top:8px; }
   .test-line { padding:3px 0; font-size:13px; }
+  .drift { flex: 0 1 auto; max-height: 38%; overflow: auto; margin: 0 0 6px; padding-top: 6px; border-top: 1px solid var(--tl-border); }
+  .drift-ok {
+    display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: -0.01em;
+    color: var(--vscode-testing-iconPassed, #3fb950);
+    background: color-mix(in srgb, var(--vscode-testing-iconPassed, #3fb950) 18%, transparent);
+    border-radius: var(--tl-pill); padding: 2px 9px;
+  }
+  .drift-title { font-size: 12px; font-weight: 550; letter-spacing: -0.01em; opacity: .72; margin-bottom: 4px; }
+  .drift-row { font-size: 12.5px; padding: 3px 0; line-height: 1.35; }
+  .drift-path { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+  .drift-kind { color: var(--vscode-testing-iconFailed, #f85149); font-weight: 550; }
+  .drift-exp { opacity: .72; font-size: 12px; }
   .pass::before { content:'✓ '; color: var(--vscode-testing-iconPassed, #3fb950); }
   .fail::before { content:'✕ '; color: var(--vscode-testing-iconFailed, #f85149); }
   .resp-pane { position: relative; }
@@ -990,6 +1003,7 @@ ${UI_CSS}
     <pre class="body-view hidden" id="rv-timeline"></pre>
     <pre class="body-view hidden" id="rv-request" aria-label="Raw request log"></pre>
     <details><summary>Tests results</summary><div class="test-results" id="test-results"></div></details>
+    <div id="drift" class="drift hidden"></div>
   </div>
 </div>
 </div>
@@ -997,6 +1011,7 @@ ${UI_CSS}
 
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
+  const renderDriftSection = ${renderDriftSection.toString()};
   const $ = (id) => document.getElementById(id);
   let currentRequest = null;
   let lastResponse = null;
@@ -2297,6 +2312,8 @@ ${UI_CSS}
       $('resp-error-msg').textContent = payload.error;
       $('sent-block').classList.toggle('hidden', !sentLog);
       $('resp-badge').textContent = '';
+      const driftErr = $('drift');
+      if (driftErr) { driftErr.classList.add('hidden'); driftErr.innerHTML = ''; }
       refreshResponseFind({ resetIndex: true, scroll: false });
       return;
     }
@@ -2330,6 +2347,16 @@ ${UI_CSS}
       tr.appendChild(d);
     }
     if (!(payload.tests || []).length) tr.innerHTML = '<span class="muted">no tests ran</span>';
+    const drift = $('drift');
+    if (drift) {
+      if (payload.contract) {
+        drift.classList.remove('hidden');
+        drift.innerHTML = renderDriftSection(payload.contract);
+      } else {
+        drift.classList.add('hidden');
+        drift.innerHTML = '';
+      }
+    }
     $('resp-badge').textContent = '· ' + r.status;
     refreshResponseFind({ resetIndex: true, scroll: true });
   }

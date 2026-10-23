@@ -36,7 +36,7 @@ Product screenshots are not in this release yet. Capture the real VS Code UI and
 - **Git-native storage**: per-collection JSON files with clean diffs (`Puffin: Migrate to Git-Native Multi-File Storage`)
 - **CLI + CI**: `puffin run` with JUnit/JSON reports and exit codes
 - **Data-driven runs**: CSV/JSON rows in the runner and CLI
-- **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0
+- **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0, and check live responses for contract drift
 - **BYOK AI**: explain responses, generate `pm.test` assertions with your own key (OpenAI-compatible or Anthropic)
 
 ## Privacy
@@ -95,7 +95,7 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Pro: **data-driven runs** — pick a CSV/JSON file, one iteration per row
 
 ### Agent drafts
-Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
+Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). `Puffin: Draft requests from changes` (and `puffin_draftFromChanges`) does the same from a git diff: it finds added or changed Spring, Express, and FastAPI routes, matches them to saved requests, and stages drafts. It does not call an AI provider. Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
 
 ### CLI / CI (Pro)
 
@@ -123,12 +123,13 @@ GitHub Action example:
     PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
 ```
 
-Exit code is 1 when any assertion fails or any request errors. `--folder <name|id>` runs one folder. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
+Exit code is 1 when any assertion fails, any request errors, or `--contract` finds drift. `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
 - **.http / .rest**: export a collection or folder, import a file into a collection, and use the **Send in Puffin** CodeLens above each request. `{{vars}}` stay unresolved in the file
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
+- **Contract check (Pro)**: link a spec from the collection menu. After send, and in folder or collection runs, Puffin maps the request by method and path template and shows drift in the response panel. No drift shows a green "matches spec" badge
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
 - **Copy as code** (cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, Go net/http) from the request row or **Puffin: Copy Request as Code**. Secrets are replaced with `<SECRET>` unless you include them. **Generate client code** opens the same snippet.
 

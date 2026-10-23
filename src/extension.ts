@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { Store } from './store';
 import { VarEngine } from './vars';
@@ -8,6 +9,7 @@ import { exportToPostmanV21 } from './postman-import';
 import { CollectionRunner, RunnerRunReport } from './runner';
 import { prepareRequest, varsWithInheritance } from './inherit';
 import { evaluateSavedAssertions } from './assertions';
+import { checkContract, contractAssertionRows, loadOpenApiText, resolveSpecPath, specPathForStorage } from './contract';
 import { applyExtractWrites, collectExtractWrites } from './extract';
 import { folderToHttp, parseHttp } from './httpFile';
 import { HttpCodeLensProvider } from './httpLens';
@@ -32,6 +34,46 @@ import { AgentBridge } from './agent/bridge';
 import { agentSendOptions } from './agent/http';
 import { registerAgentTools } from './agent/lmTools';
 import { AgentReviewPanel } from './agent/reviewPanel';
+import { draftRequestsFromDiff, gitDiffArgs, parseUnifiedDiff, SourceMap } from './routeDraft';
+import { readGitDiff, readGitShow } from './routeDraft/git';
+
+async function loadRouteSources(
+  cwd: string,
+  diff: string,
+  oldRev: string | null,
+  newRev: string | null
+): Promise<SourceMap> {
+  const sources: SourceMap = {};
+  const root = path.resolve(cwd);
+  for (const file of parseUnifiedDiff(diff)) {
+    if (file.binary) continue;
+    const key = file.newPath ?? file.oldPath;
+    if (!key) continue;
+    const oldText = file.oldPath && oldRev ? await readGitShow(cwd, oldRev, file.oldPath) : undefined;
+    let newText: string | undefined;
+    if (file.newPath) {
+      if (newRev) newText = await readGitShow(cwd, newRev, file.newPath);
+      else newText = await readWorktree(root, file.newPath);
+    }
+    if (file.oldPath && oldText === undefined) continue;
+    if (file.newPath && newText === undefined) continue;
+    const entry: { old?: string; new?: string } = {};
+    if (oldText !== undefined) entry.old = oldText;
+    if (newText !== undefined) entry.new = newText;
+    sources[key] = entry;
+  }
+  return sources;
+}
+
+async function readWorktree(root: string, file: string): Promise<string | undefined> {
+  const full = path.resolve(root, file);
+  if (full !== root && !full.startsWith(root + path.sep)) return undefined;
+  try {
+    return await fs.promises.readFile(full, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
 
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   // License state is declared first so the storage resolver can gate directory mode.
@@ -128,7 +170,109 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     openReview: (draftId) => { reviewPanel.show(bridge, draftId); },
     readOAuthToken: async (requestId) => parseOAuth2Cache(await oauthStore.get(oauth2CacheKey(requestId)))?.accessToken
   });
-  ctx.subscriptions.push(registerAgentTools(bridge));
+
+  async function chooseDraftCollection(collectionId?: string, prompt = false): Promise<TLCollection | undefined> {
+    if (collectionId) {
+      const named = store.findCollection(collectionId);
+      if (named) return named;
+    }
+    const selectedId = ctx.workspaceState.get<string>('puffin.lastCollectionId');
+    if (selectedId) {
+      const selected = store.findCollection(selectedId);
+      if (selected) return selected;
+    }
+    if (!prompt) return undefined;
+    return pickCollection('Draft changed routes into which collection?');
+  }
+
+  async function runDraftFromChanges(input: {
+    diff?: string;
+    refRange?: string;
+    collectionId?: string;
+    prompt?: boolean;
+  }): Promise<Record<string, unknown>> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    let diffText = input.diff;
+    let oldRev: string | null = null;
+    let newRev: string | null = null;
+    let haveRevs = false;
+    if (diffText === undefined) {
+      if (!folder) {
+        const error = 'Open a folder to draft requests from git changes.';
+        void vscode.window.showWarningMessage(error);
+        return { ok: false, error };
+      }
+      let refRange = input.refRange;
+      if (input.prompt) {
+        const entered = await vscode.window.showInputBox({
+          title: 'Draft requests from changes',
+          prompt: 'Git ref range. Leave empty to diff the working tree against HEAD.',
+          placeHolder: 'main..feature'
+        });
+        if (entered === undefined) return { ok: false, error: 'Cancelled.' };
+        refRange = entered;
+      }
+      const parsed = gitDiffArgs(refRange ?? '');
+      if (!parsed.ok) {
+        void vscode.window.showWarningMessage(parsed.error);
+        return { ok: false, error: parsed.error };
+      }
+      oldRev = parsed.oldRev;
+      newRev = parsed.newRev;
+      haveRevs = true;
+      try {
+        diffText = await readGitDiff(folder.uri.fsPath, parsed.args);
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        void vscode.window.showWarningMessage(`Git diff failed: ${error}`);
+        return { ok: false, error };
+      }
+    } else if (input.refRange) {
+      const parsed = gitDiffArgs(input.refRange);
+      if (parsed.ok) {
+        oldRev = parsed.oldRev;
+        newRev = parsed.newRev;
+        haveRevs = true;
+      }
+    }
+    const collection = await chooseDraftCollection(input.collectionId, input.prompt);
+    if (!collection) {
+      if (!input.prompt) return { ok: false, error: 'No collection selected. Pass collectionId or select a collection in Puffin.' };
+      return { ok: false, error: 'No collection selected.' };
+    }
+    const sources = folder && haveRevs && diffText
+      ? await loadRouteSources(folder.uri.fsPath, diffText, oldRev, newRev)
+      : undefined;
+    const result = draftRequestsFromDiff({ diff: diffText ?? '', collection, sources, bridge });
+    for (const skipped of result.skipped) void vscode.window.showWarningMessage(skipped.message);
+    const stage = result.stage as { ok?: boolean; draftId?: string; revision?: number; unresolvedInputs?: unknown[]; errors?: unknown[] } | undefined;
+    if (stage?.ok && stage.draftId && typeof stage.revision === 'number') {
+      await bridge.reviewDraft(stage.draftId, stage.revision);
+    } else if (!result.staged.length) {
+      void vscode.window.showInformationMessage(result.message);
+    } else if (stage && stage.ok === false) {
+      void vscode.window.showWarningMessage('Could not stage the route draft.');
+    }
+    return {
+      ok: result.ok && stage?.ok !== false,
+      message: result.message,
+      staged: result.staged,
+      skipped: result.skipped,
+      deleted: result.deleted,
+      truncated: result.truncated,
+      draftId: stage?.draftId,
+      revision: stage?.revision,
+      unresolvedInputs: stage?.unresolvedInputs,
+      errors: stage?.errors
+    };
+  }
+
+  ctx.subscriptions.push(registerAgentTools(bridge, {
+    draftFromChanges: (toolInput) => runDraftFromChanges({ ...toolInput, prompt: false })
+  }));
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.draftFromChanges', async () => {
+    await runDraftFromChanges({ prompt: true });
+  }));
   ctx.subscriptions.push(store.onDidChange(() => { void reviewPanel.refresh(); }));
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.showAgentReview', async () => {
     const id = bridge.latestDraftId();
@@ -361,6 +505,23 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       }
     }
 
+    const linked = await linkedContract(col);
+    if (linked && 'error' in linked) {
+      result.contract = { matched: false, findings: [], error: `OpenAPI spec: ${linked.error}` };
+    } else if (linked && result.response && (req.protocol || 'http') === 'http') {
+      const check = checkContract(linked.doc, {
+        method: req.method,
+        urlTemplate: req.url,
+        url: result.request.url,
+        status: result.response.status,
+        headers: result.response.headers,
+        bodyText: result.response.bodyText
+      });
+      result.contract = check;
+      const rows = contractAssertionRows(check);
+      if (rows.length) tests = [...(tests || []), ...rows];
+    }
+
     result.tests = tests;
     result.scriptLogs = logs;
     lastSent = { requestId: req.id, req: { ...req }, result };
@@ -392,6 +553,22 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         ? new URLSearchParams(engine.substituteAll(req.body?.form, vars).filter(r => r.enabled !== false).map((r): [string, string] => [r.key, r.value ?? ''])).toString()
         : engine.substitute(req.body?.text || '', vars);
     return { url: engine.substitute(req.url, vars), method: req.method, headers, bodyText, bodyMode: mode };
+  }
+
+  async function linkedContract(col?: TLCollection): Promise<{ doc: any } | { error: string } | undefined> {
+    if (!col?.openapi?.path) return undefined;
+    if (!isProState(getLicenseState())) return undefined;
+    try {
+      const roots = [
+        vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '',
+        store.filePath ? path.dirname(store.filePath) : ''
+      ];
+      const abs = resolveSpecPath(col.openapi.path, roots);
+      const bytes = await vscode.workspace.fs.readFile(vscode.Uri.file(abs));
+      return { doc: loadOpenApiText(Buffer.from(bytes).toString('utf8')) };
+    } catch (e: any) {
+      return { error: e.message || String(e) };
+    }
   }
 
   async function pushHistory(req: TLRequest, result: SendResultLike, col?: TLCollection): Promise<void> {
@@ -733,6 +910,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       vscode.window.showErrorMessage(e.message || String(e));
       return;
     }
+    const linked = await linkedContract(col);
+    if (linked && 'error' in linked) {
+      vscode.window.showErrorMessage(`OpenAPI spec: ${linked.error}`);
+      return;
+    }
+    const contractDoc = linked && 'doc' in linked ? linked.doc : undefined;
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Running "${label}"`, cancellable: true },
       async (progress, token) => {
@@ -752,6 +935,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
             {
               iterationCount: opts.iterations, delayMs: opts.delayMs, dataRows: opts.dataRows,
               onlyRequestIds: opts.onlyIds, collection: col,
+              contract: contractDoc ? { document: contractDoc } : undefined,
               onScriptVars: async (envId, setVars, unsetVars, setGlobals) => {
                 await persistScriptVars(envId, { ...setVars, ...(setGlobals || {}) }, unsetVars);
               },
@@ -1026,6 +1210,40 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       await vscode.workspace.fs.writeFile(uri, Buffer.from(json, 'utf8'));
       vscode.window.showInformationMessage(`Exported OpenAPI to ${uri.fsPath}`);
     }
+  }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.linkOpenApi', async (arg?: any) => {
+    if (!await requirePro(ctx, getLicenseState, 'OpenAPI contract')) return;
+    const col = resolveCollectionArg(arg) || await pickCollection('Link an OpenAPI spec to which collection?');
+    if (!col) return;
+    if (col.openapi?.path) {
+      const pick = await vscode.window.showQuickPick([
+        { label: 'Choose a different OpenAPI file…', action: 'choose' as const },
+        { label: 'Unlink OpenAPI spec', description: col.openapi.path, action: 'unlink' as const }
+      ], { placeHolder: `OpenAPI spec for ${col.name}` });
+      if (!pick) return;
+      if (pick.action === 'unlink') {
+        await store.setOpenApiLink(col.id, undefined);
+        vscode.window.showInformationMessage(`Unlinked OpenAPI spec from ${col.name}.`);
+        return;
+      }
+    }
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      title: 'Select an OpenAPI 3 JSON or YAML file',
+      filters: { OpenAPI: ['json', 'yaml', 'yml'] }
+    });
+    if (!picked?.[0]) return;
+    try {
+      const bytes = await vscode.workspace.fs.readFile(picked[0]);
+      loadOpenApiText(Buffer.from(bytes).toString('utf8'));
+    } catch (e: any) {
+      vscode.window.showErrorMessage(`OpenAPI spec: ${e.message || e}`);
+      return;
+    }
+    const stored = specPathForStorage(picked[0].fsPath, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+    await store.setOpenApiLink(col.id, stored);
+    vscode.window.showInformationMessage(`Linked OpenAPI spec to ${col.name}. Sends and collection runs will check drift.`);
   }));
 
   // ---------------- AI (BYOK, Pro) ----------------

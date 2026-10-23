@@ -274,6 +274,11 @@
         "category": "Puffin"
       },
       {
+        "command": "puffin.linkOpenApi",
+        "title": "Link OpenAPI Spec for Contract Check (Pro)",
+        "category": "Puffin"
+      },
+      {
         "command": "puffin.setAiKey",
         "title": "Set AI Key (BYOK, Pro)",
         "category": "Puffin"
@@ -321,6 +326,11 @@
       {
         "command": "puffin.setClientCertPassphrase",
         "title": "Set Client Certificate Passphrase",
+        "category": "Puffin"
+      },
+      {
+        "command": "puffin.draftFromChanges",
+        "title": "Draft requests from changes",
         "category": "Puffin"
       }
     ],
@@ -486,6 +496,30 @@
           "properties": {
             "runId": {
               "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "puffin_draftFromChanges",
+        "displayName": "Puffin: Draft requests from changes",
+        "toolReferenceName": "puffinDraftFromChanges",
+        "modelDescription": "Parse a unified diff or a git ref range for Spring, Express, and FastAPI route changes, then stage add/update request drafts in a Puffin collection. Does not save the collection or send HTTP. Pass diff, refRange (base..head, one ref, or empty for the working tree against HEAD), and collectionId.",
+        "userDescription": "Draft Puffin requests from changed routes.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "diff": {
+              "type": "string",
+              "description": "Unified diff. When omitted, Puffin runs git diff for refRange."
+            },
+            "refRange": {
+              "type": "string",
+              "description": "base..head, a single ref, or empty to diff the working tree against HEAD."
+            },
+            "collectionId": {
+              "type": "string",
+              "description": "Collection that receives the staged drafts. Omit to use the selected collection."
             }
           }
         }

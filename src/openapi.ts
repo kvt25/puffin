@@ -11,9 +11,10 @@ export interface OpenApiSummary {
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'] as const;
 
-function parseDoc(text: string): any {
+/** Parse an OpenAPI document from JSON or YAML text. */
+export function parseOpenApiDocument(text: string): any {
   const trimmed = text.trim();
-  if (trimmed.startsWith('{')) return JSON.parse(trimmed);
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return JSON.parse(trimmed);
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const YAML = require('yaml');
   return YAML.parse(trimmed);
@@ -57,7 +58,7 @@ export function importOpenApi(texts: string[]): {
   for (const text of texts) {
     let doc: any;
     try {
-      doc = parseDoc(text);
+      doc = parseOpenApiDocument(text);
     } catch (e: any) {
       summary.notes.push(`Skipped a file: could not parse (${e.message})`);
       continue;
