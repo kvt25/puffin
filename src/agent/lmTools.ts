@@ -34,7 +34,7 @@ export interface DraftFromChangesInput {
 }
 
 /**
- * Registers the seven agent tools. Call during activation.
+ * Registers the agent tools. Call during activation.
  * If this host has no language-model tool API, registration is a no-op.
  * `draftFromChanges` runs git and opens review without routeDraft importing vscode.
  */
@@ -72,6 +72,14 @@ export function registerAgentTools(
     vscode.lm.registerTool('puffin_getRunResult', tool(
       'Reading a redacted Puffin run result',
       (input: { runId?: string }) => bridge.runResult(input?.runId || '')
+    )),
+    vscode.lm.registerTool('puffin_getRequestCode', tool(
+      'Building a redacted code snippet',
+      (input: { requestId?: string; language?: string; keepPlaceholders?: boolean }) => bridge.requestCode({
+        requestId: input?.requestId,
+        language: input?.language,
+        keepPlaceholders: input?.keepPlaceholders
+      })
     )),
     vscode.lm.registerTool('puffin_draftFromChanges', tool(
       'Drafting Puffin requests from route changes',

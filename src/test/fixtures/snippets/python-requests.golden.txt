@@ -1,0 +1,117 @@
+--- case: get-query ---
+import requests
+
+url = "https://api.example.com/items?q=a+b"
+headers = {
+    "Accept": "application/json",
+}
+response = requests.request(
+    "GET",
+    url,
+    headers=headers,
+)
+print(response.status_code)
+print(response.text)
+
+--- case: json-post ---
+import requests
+
+url = "https://api.example.com/items"
+headers = {
+    "Accept": "application/json",
+    "Content-Type": "application/json",
+}
+response = requests.request(
+    "POST",
+    url,
+    headers=headers,
+    data="{\"hello\":\"world\",\"n\":1}",
+)
+print(response.status_code)
+print(response.text)
+
+--- case: multipart-file ---
+import requests
+
+url = "https://api.example.com/upload"
+headers = {
+    "X-Trace": "abc",
+}
+response = requests.request(
+    "POST",
+    url,
+    headers=headers,
+    data={
+        "note": "hello \"world\"",
+    },
+    files={
+        "file": ("note.txt", open("/tmp/note.txt", "rb"), "text/plain"),
+    },
+)
+print(response.status_code)
+print(response.text)
+
+--- case: basic-auth ---
+import requests
+
+url = "https://api.example.com/secure"
+auth = ("al", "p w")
+response = requests.request(
+    "GET",
+    url,
+    auth=auth,
+)
+print(response.status_code)
+print(response.text)
+
+--- case: bearer-auth ---
+import requests
+
+url = "https://api.example.com/items"
+headers = {
+    "Accept": "application/json",
+    "Authorization": "Bearer tok",
+}
+response = requests.request(
+    "DELETE",
+    url,
+    headers=headers,
+)
+print(response.status_code)
+print(response.text)
+
+--- case: custom-headers ---
+import requests
+
+url = "https://api.example.com/items/1"
+headers = {
+    "X-Request-Id": "abc-123",
+    "Accept": "application/json",
+    "Content-Type": "text/plain",
+}
+response = requests.request(
+    "PUT",
+    url,
+    headers=headers,
+    data="hello",
+)
+print(response.status_code)
+print(response.text)
+
+--- case: escaping ---
+import requests
+
+url = "https://api.example.com/v1/search?q=a+b%26c%3Dd"
+headers = {
+    "X-Note": "O'Brien \"hi\" \\ $HOME `id`",
+    "X-Empty": "",
+    "Content-Type": "application/json",
+}
+response = requests.request(
+    "POST",
+    url,
+    headers=headers,
+    data="{\"msg\":\"it's $HOME `id` \\n\",\"quote\":\"say \\\"hi\\\"\"}",
+)
+print(response.status_code)
+print(response.text)

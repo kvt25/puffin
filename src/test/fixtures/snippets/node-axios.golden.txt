@@ -1,0 +1,136 @@
+--- case: get-query ---
+const axios = require("axios");
+
+axios({
+  method: "get",
+  url: "https://api.example.com/items?q=a+b",
+  headers: {
+    "Accept": "application/json",
+  },
+}).then((response) => {
+  console.log(response.status);
+  console.log(typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+}).catch((error) => {
+  console.error(error.response ? error.response.status : error.message);
+  process.exitCode = 1;
+});
+
+--- case: json-post ---
+const axios = require("axios");
+
+axios({
+  method: "post",
+  url: "https://api.example.com/items",
+  headers: {
+    "Accept": "application/json",
+    "Content-Type": "application/json",
+  },
+  data: "{\"hello\":\"world\",\"n\":1}",
+}).then((response) => {
+  console.log(response.status);
+  console.log(typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+}).catch((error) => {
+  console.error(error.response ? error.response.status : error.message);
+  process.exitCode = 1;
+});
+
+--- case: multipart-file ---
+const axios = require("axios");
+const FormData = require("form-data");
+const fs = require("fs");
+
+const form = new FormData();
+form.append("note", "hello \"world\"");
+form.append("file", fs.createReadStream("/tmp/note.txt"), { filename: "note.txt", contentType: "text/plain" });
+
+axios({
+  method: "post",
+  url: "https://api.example.com/upload",
+  headers: {
+    ...form.getHeaders(),
+    "X-Trace": "abc",
+  },
+  data: form,
+}).then((response) => {
+  console.log(response.status);
+  console.log(typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+}).catch((error) => {
+  console.error(error.response ? error.response.status : error.message);
+  process.exitCode = 1;
+});
+
+--- case: basic-auth ---
+const axios = require("axios");
+
+axios({
+  method: "get",
+  url: "https://api.example.com/secure",
+  auth: {
+    username: "al",
+    password: "p w",
+  },
+}).then((response) => {
+  console.log(response.status);
+  console.log(typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+}).catch((error) => {
+  console.error(error.response ? error.response.status : error.message);
+  process.exitCode = 1;
+});
+
+--- case: bearer-auth ---
+const axios = require("axios");
+
+axios({
+  method: "delete",
+  url: "https://api.example.com/items",
+  headers: {
+    "Accept": "application/json",
+    "Authorization": "Bearer tok",
+  },
+}).then((response) => {
+  console.log(response.status);
+  console.log(typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+}).catch((error) => {
+  console.error(error.response ? error.response.status : error.message);
+  process.exitCode = 1;
+});
+
+--- case: custom-headers ---
+const axios = require("axios");
+
+axios({
+  method: "put",
+  url: "https://api.example.com/items/1",
+  headers: {
+    "X-Request-Id": "abc-123",
+    "Accept": "application/json",
+    "Content-Type": "text/plain",
+  },
+  data: "hello",
+}).then((response) => {
+  console.log(response.status);
+  console.log(typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+}).catch((error) => {
+  console.error(error.response ? error.response.status : error.message);
+  process.exitCode = 1;
+});
+
+--- case: escaping ---
+const axios = require("axios");
+
+axios({
+  method: "post",
+  url: "https://api.example.com/v1/search?q=a+b%26c%3Dd",
+  headers: {
+    "X-Note": "O'Brien \"hi\" \\ $HOME `id`",
+    "X-Empty": "",
+    "Content-Type": "application/json",
+  },
+  data: "{\"msg\":\"it's $HOME `id` \\n\",\"quote\":\"say \\\"hi\\\"\"}",
+}).then((response) => {
+  console.log(response.status);
+  console.log(typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+}).catch((error) => {
+  console.error(error.response ? error.response.status : error.message);
+  process.exitCode = 1;
+});

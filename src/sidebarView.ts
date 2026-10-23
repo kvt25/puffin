@@ -520,7 +520,7 @@ ${RUN_HISTORY_CSS}
         { label: 'Rename', command: 'puffin.renameRequest' },
         { label: 'Duplicate', command: 'puffin.duplicateRequest' },
         { label: 'Move…', command: 'puffin.moveRequest' },
-        { label: 'Copy as cURL', command: 'puffin.copyRequestAsCurl' },
+        { label: 'Copy as Code', command: 'puffin.copyRequestAsCode' },
         { label: 'Generate Code', command: 'puffin.generateCode' },
         { sep: true },
         { label: 'Delete', command: 'puffin.deleteRequest' }

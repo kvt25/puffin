@@ -1,0 +1,154 @@
+--- case: get-query ---
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://api.example.com/items?q=a+b"));
+    builder.header("Accept", "application/json");
+    builder.GET();
+    HttpClient client = HttpClient.newHttpClient();
+    HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    System.out.println(response.statusCode());
+    System.out.println(response.body());
+  }
+}
+
+--- case: json-post ---
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    String body = "{\"hello\":\"world\",\"n\":1}";
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://api.example.com/items"));
+    builder.header("Accept", "application/json");
+    builder.header("Content-Type", "application/json");
+    builder.POST(HttpRequest.BodyPublishers.ofString(body));
+    HttpClient client = HttpClient.newHttpClient();
+    HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    System.out.println(response.statusCode());
+    System.out.println(response.body());
+  }
+}
+
+--- case: multipart-file ---
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public class Main {
+  static byte[] multipartBody() throws Exception {
+    String boundary = "----PuffinBoundary7k3Qa1";
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n" + "hello \"world\"" + "\r\n").getBytes(StandardCharsets.UTF_8));
+    out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.txt\"\r\nContent-Type: text/plain\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+    out.write(Files.readAllBytes(Path.of("/tmp/note.txt")));
+    out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+    out.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+    return out.toByteArray();
+  }
+
+  public static void main(String[] args) throws Exception {
+    byte[] body = multipartBody();
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://api.example.com/upload"));
+    builder.header("X-Trace", "abc");
+    builder.header("Content-Type", "multipart/form-data; boundary=----PuffinBoundary7k3Qa1");
+    builder.POST(HttpRequest.BodyPublishers.ofByteArray(body));
+    HttpClient client = HttpClient.newHttpClient();
+    HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    System.out.println(response.statusCode());
+    System.out.println(response.body());
+  }
+}
+
+--- case: basic-auth ---
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    String username = "al";
+    String password = "p w";
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://api.example.com/secure"));
+    builder.header("Authorization", "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes(StandardCharsets.UTF_8)));
+    builder.GET();
+    HttpClient client = HttpClient.newHttpClient();
+    HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    System.out.println(response.statusCode());
+    System.out.println(response.body());
+  }
+}
+
+--- case: bearer-auth ---
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://api.example.com/items"));
+    builder.header("Accept", "application/json");
+    builder.header("Authorization", "Bearer tok");
+    builder.DELETE();
+    HttpClient client = HttpClient.newHttpClient();
+    HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    System.out.println(response.statusCode());
+    System.out.println(response.body());
+  }
+}
+
+--- case: custom-headers ---
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    String body = "hello";
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://api.example.com/items/1"));
+    builder.header("X-Request-Id", "abc-123");
+    builder.header("Accept", "application/json");
+    builder.header("Content-Type", "text/plain");
+    builder.PUT(HttpRequest.BodyPublishers.ofString(body));
+    HttpClient client = HttpClient.newHttpClient();
+    HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    System.out.println(response.statusCode());
+    System.out.println(response.body());
+  }
+}
+
+--- case: escaping ---
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public class Main {
+  public static void main(String[] args) throws Exception {
+    String body = "{\"msg\":\"it's $HOME `id` \\n\",\"quote\":\"say \\\"hi\\\"\"}";
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://api.example.com/v1/search?q=a+b%26c%3Dd"));
+    builder.header("X-Note", "O'Brien \"hi\" \\ $HOME `id`");
+    builder.header("X-Empty", "");
+    builder.header("Content-Type", "application/json");
+    builder.POST(HttpRequest.BodyPublishers.ofString(body));
+    HttpClient client = HttpClient.newHttpClient();
+    HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    System.out.println(response.statusCode());
+    System.out.println(response.body());
+  }
+}

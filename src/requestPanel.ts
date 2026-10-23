@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { normalizeExtracts } from './extract';
 import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, genId, now } from './models';
 import { LicenseState } from './license';
+import { SNIPPET_LANGUAGES } from './snippets';
 import { UI_CSS } from './uiTheme';
 import { RUN_HISTORY_CSS } from './runHistoryView';
 import { findLiteralMatches, highlightWindow, nearestMatchIndex, RESPONSE_FIND_ALL_MAX, RESPONSE_FIND_MATCH_CAP, RESPONSE_FIND_WINDOW } from './responseFind';
@@ -25,7 +26,27 @@ export type ResponseLayout = 'bottom' | 'right';
 export class RequestPanelManager {
   private panels = new Map<string, PanelSet>();
   private getLicense: () => LicenseState = () => ({ tier: 'free', cachedAt: 0, lastCheck: 0 });
+  private previewPicker = false;
   private renderRunHistory: (requestId: string) => string = () => '';
+
+  /** Full request-editor document, for a preview outside a VS Code window. */
+  previewDocument(cspSource = "'self'", flags?: { pickerOpen?: boolean }): string {
+    this.previewPicker = !!flags?.pickerOpen;
+    try {
+      return this.renderHtml({ cspSource } as vscode.Webview);
+    } finally {
+      this.previewPicker = false;
+    }
+  }
+
+  private snippetPrefs(): { lang: string; keepPlaceholders: boolean } {
+    const stored = this.ctx.workspaceState.get<string>('puffin.snippetLang');
+    const lang = stored && SNIPPET_LANGUAGES.some(item => item.id === stored) ? stored : 'curl';
+    return {
+      lang,
+      keepPlaceholders: this.ctx.workspaceState.get<boolean>('puffin.snippetKeepPlaceholders') === true
+    };
+  }
 
   constructor(private ctx: vscode.ExtensionContext) {
     ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
@@ -160,9 +181,21 @@ export class RequestPanelManager {
           void vscode.commands.executeCommand('puffin.aiGenerateTests');
           break;
         }
-        case 'copy-curl': {
+        case 'copy-curl':
+        case 'copy-code': {
           const draft = normalizeRequest(m.request, cur.req);
-          void vscode.commands.executeCommand('puffin.copyRequestAsCurl', { request: draft });
+          void vscode.commands.executeCommand('puffin.copyRequestAsCode', {
+            request: draft,
+            language: m.type === 'copy-curl' ? 'curl' : m.language,
+            keepPlaceholders: !!m.keepPlaceholders,
+            includeSecrets: !!m.includeSecrets,
+            skipPick: true
+          });
+          break;
+        }
+        case 'snippet-prefs': {
+          if (typeof m.language === 'string') await this.ctx.workspaceState.update('puffin.snippetLang', m.language);
+          await this.ctx.workspaceState.update('puffin.snippetKeepPlaceholders', !!m.keepPlaceholders);
           break;
         }
         case 'copy-text': {
@@ -263,6 +296,13 @@ export class RequestPanelManager {
   private renderHtml(webview: vscode.Webview): string {
     const nonce = genId();
     const layout = currentLayout();
+    // responseFind calls renderHtml with a bare this, which has no instance methods.
+    const snippet = typeof this.snippetPrefs === 'function'
+      ? this.snippetPrefs()
+      : { lang: 'curl', keepPlaceholders: false };
+    const langOptions = SNIPPET_LANGUAGES.map(item =>
+      `<option value="${item.id}"${item.id === snippet.lang ? ' selected' : ''}>${item.label}</option>`
+    ).join('');
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -396,6 +436,22 @@ ${RUN_HISTORY_CSS}
   }
   .action-bar .action-btn:hover:not(:disabled) { opacity:1; }
   .action-bar .action-btn:disabled { opacity:.38; }
+  .code-export { display:flex; align-items:center; gap:4px; flex:0 0 auto; min-width:0; }
+  .code-kicker {
+    font-size:12.5px; font-weight:600; opacity:.72; padding:0 2px 0 8px; letter-spacing:-0.01em;
+  }
+  .code-export select {
+    width:auto; max-width:9.5rem; padding:3px 4px; font-size:12px;
+    background:transparent; border-color:transparent; border-radius:var(--tl-pill);
+  }
+  .code-export select:hover, .code-export select:focus {
+    background: var(--vscode-input-background); border-color: var(--tl-border);
+  }
+  .code-export select[size] { max-width:none; background: var(--vscode-input-background); border-color: var(--tl-border); }
+  .code-flag {
+    display:flex; align-items:center; gap:3px; font-size:11px; opacity:.72; white-space:nowrap; padding:0 2px;
+  }
+  .code-flag input { margin:0; }
   .req-tools {
     display:flex; align-items:center; gap:8px; margin-top:0; flex-shrink:0; min-width:0;
   }
@@ -682,7 +738,21 @@ ${RUN_HISTORY_CSS}
   <button type="button" class="tab" data-pane="history">History</button>
 </div>
 <div class="action-bar" role="toolbar" aria-label="Request actions">
-  <button type="button" id="curlBtn" class="ghost action-btn" title="Copy this request as a cURL command (variables resolved)">cURL</button>
+  <div class="code-export">
+    <span class="code-kicker" id="codeLabel">Code</span>
+    <select id="codeLang" aria-labelledby="codeLabel" title="Snippet language"${this.previewPicker ? ` size="${SNIPPET_LANGUAGES.length}"` : ''}>
+      ${langOptions}
+    </select>
+    <label class="code-flag" title="Keep {{variables}} as placeholders">
+      <input type="checkbox" id="codePlaceholders"${snippet.keepPlaceholders ? ' checked' : ''}>
+      {{ }}
+    </label>
+    <label class="code-flag" title="Include secret values. Off replaces SecretStorage variables, Authorization tokens, and OAuth2 access tokens with &lt;SECRET&gt;.">
+      <input type="checkbox" id="codeSecrets">
+      Secrets
+    </label>
+    <button type="button" id="curlBtn" class="ghost action-btn" title="Copy this request as code">Copy</button>
+  </div>
 </div>
 </div>
 
@@ -1251,7 +1321,7 @@ ${RUN_HISTORY_CSS}
     });
     // HTTP-only controls stay visible but method is meaningless off-HTTP
     $('method').disabled = p !== 'http';
-    $('curlBtn').disabled = p !== 'http';
+    setCodeEnabled(p === 'http');
     const lock = $('proto-lock');
     if (lock) lock.classList.toggle('hidden', p === 'http' || isProLic());
     const placeholders = {
@@ -1349,7 +1419,28 @@ ${RUN_HISTORY_CSS}
     vscode.postMessage({ type: 'send', request: collect() });
     showSending();
   });
-  $('curlBtn').addEventListener('click', () => vscode.postMessage({ type: 'copy-curl', request: collect() }));
+  $('curlBtn').addEventListener('click', () => vscode.postMessage({
+    type: 'copy-code',
+    request: collect(),
+    language: $('codeLang').value,
+    keepPlaceholders: $('codePlaceholders').checked,
+    includeSecrets: $('codeSecrets').checked
+  }));
+  function rememberSnippetPrefs() {
+    vscode.postMessage({
+      type: 'snippet-prefs',
+      language: $('codeLang').value,
+      keepPlaceholders: $('codePlaceholders').checked
+    });
+  }
+  $('codeLang').addEventListener('change', rememberSnippetPrefs);
+  $('codePlaceholders').addEventListener('change', rememberSnippetPrefs);
+  function setCodeEnabled(on) {
+    ['curlBtn', 'codeLang', 'codePlaceholders', 'codeSecrets'].forEach(function (id) {
+      var el = $(id);
+      if (el) el.disabled = !on;
+    });
+  }
   $('saveBtn').addEventListener('click', async () => {
     vscode.postMessage({ type: 'save', request: collect() });
     $('saveBtn').disabled = true;

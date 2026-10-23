@@ -135,7 +135,7 @@ Exit code is 1 when any assertion fails, any request errors, any `--data` iterat
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
 - **Contract check (Pro)**: link a spec from the collection menu. After send, and in folder or collection runs, Puffin maps the request by method and path template and shows drift in the response panel. No drift shows a green "matches spec" badge
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
-- **Copy as cURL** and **Generate client code** (cURL, Node axios/fetch, Python requests, Go, Java 11, C#, PHP)
+- **Copy as code** (cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, Go net/http) from the request row or **Puffin: Copy Request as Code**. Secrets are replaced with `<SECRET>` unless you include them. **Generate client code** opens the same snippet.
 
 ### History
 - Every send recorded (last 500): method, URL, status, time — click to reopen, ▶ to send again

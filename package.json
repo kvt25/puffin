@@ -211,6 +211,11 @@
         "category": "Puffin"
       },
       {
+        "command": "puffin.copyRequestAsCode",
+        "title": "Copy Request as Code",
+        "category": "Puffin"
+      },
+      {
         "command": "puffin.setAuthForRequest",
         "title": "Set Auth for Active Request",
         "category": "Puffin"
@@ -446,6 +451,43 @@
           "properties": {
             "reviewId": {
               "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "puffin_getRequestCode",
+        "displayName": "Puffin: Request as code",
+        "toolReferenceName": "puffinGetRequestCode",
+        "modelDescription": "Return a ready-to-run code snippet for one saved HTTP request. Variables are substituted unless keepPlaceholders is true. SecretStorage values, Authorization tokens, and OAuth2 access tokens are always replaced with <SECRET> placeholders. Never returns real secret values and does not send the request.",
+        "userDescription": "Copy a Puffin request as code with secrets redacted.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "requestId",
+            "language"
+          ],
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "description": "Saved request id."
+            },
+            "language": {
+              "type": "string",
+              "enum": [
+                "curl",
+                "java-httpclient",
+                "java-okhttp",
+                "python-requests",
+                "javascript-fetch",
+                "node-axios",
+                "go-net-http"
+              ],
+              "description": "Snippet language."
+            },
+            "keepPlaceholders": {
+              "type": "boolean",
+              "description": "When true, leave {{variables}} unresolved."
             }
           }
         }

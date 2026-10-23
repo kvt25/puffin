@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Store } from './store';
 import { VarEngine } from './vars';
-import { CookieJar, KeyValueStore, SendOptions, loadTlsSettings, oauth2CacheKey, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, sendRequest, serializeOAuth2Cache, TlsSettings } from './sender';
-import { parseCurl, requestToCurl } from './curl';
+import { CookieJar, KeyValueStore, SendOptions, loadTlsSettings, oauth2CacheKey, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, parseOAuth2Cache, sendRequest, serializeOAuth2Cache, TlsSettings } from './sender';
+import { parseCurl } from './curl';
 import { exportToPostmanV21 } from './postman-import';
 import { CollectionRunner, RerunItem, RunnerRunReport } from './runner';
 import { loadDataRows } from './dataFile';
@@ -19,9 +19,12 @@ import { EXAMPLE_BODY_CAP, EXAMPLE_MAX_COUNT, SavedExample } from './models';
 import { RequestPanelManager } from './requestPanel';
 import { EnvironmentPanelManager } from './envPanel';
 import { showRunnerReport } from './runnerReport';
+import {
+  SECRET_PLACEHOLDER, SNIPPET_LANGUAGES, SnippetLanguage, SnippetResolveContext,
+  isSnippetLanguage, scrubSecretValues, secretKeysForEnv, snippetForRequest, snippetVscodeLanguage
+} from './snippets';
 import { RunHistoryStore, RUN_HISTORY_FILENAME, clampRunHistoryLimit } from './runHistory';
 import { healthBadgeHtml, historySectionHtml } from './runHistoryView';
-import { generateCode, GeneratedCode } from './codegen';
 import { runScripts } from './sandbox';
 import { SidebarViewProvider } from './sidebarView';
 import { TLRequest, TLCollection, TLFolder, TLEnvironment, HistoryEntry, isFolder, genId, now, HttpMethod } from './models';
@@ -180,7 +183,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       tokenStore: oauthStore,
       tls: await readTls()
     }),
-    openReview: (draftId) => { reviewPanel.show(bridge, draftId); }
+    openReview: (draftId) => { reviewPanel.show(bridge, draftId); },
+    readOAuthToken: async (requestId) => parseOAuth2Cache(await oauthStore.get(oauth2CacheKey(requestId)))?.accessToken
   });
 
   async function chooseDraftCollection(collectionId?: string, prompt = false): Promise<TLCollection | undefined> {
@@ -1434,75 +1438,164 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     });
   }));
 
-  // ---------------- code generation / copy as curl ----------------
-  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.generateCode', async (arg?: any) => {
-    const id = typeof arg === 'string' ? arg : arg?.node?.id;
+  // ---------------- code generation / copy as code ----------------
+  function snippetTarget(arg: any): { req: TLRequest; col?: TLCollection } | undefined {
+    const draft: TLRequest | undefined = arg?.request;
+    const id = draft?.id ?? arg?.requestId ?? (typeof arg === 'string' ? arg : arg?.node?.id ?? arg?.req?.id ?? lastSent?.requestId);
     const found = id ? store.findRequest(id) : undefined;
-    if (!found) return;
-    const resolved = await resolveVarsFor(found.col);
-    const engine = varEngine();
-    const headers: Record<string, string> = {};
-    for (const h of engine.substituteAll(found.req.headers, resolved.vars)) {
-      if (h.enabled !== false && h.key) headers[h.key.toLowerCase()] = h.value ?? '';
+    const req = draft ?? found?.req;
+    if (!req) return undefined;
+    return { req, col: found?.col };
+  }
+
+  async function snippetContext(req: TLRequest, col?: TLCollection): Promise<SnippetResolveContext> {
+    const resolved = await resolveVarsFor(col);
+    const prepared = prepareRequest(col, req);
+    let oauthAccessToken: string | undefined;
+    if (prepared.request.auth?.type === 'oauth2') {
+      oauthAccessToken = parseOAuth2Cache(await oauthStore.get(oauth2CacheKey(req.id)))?.accessToken;
     }
-    const url = buildFinalUrl(found.req, engine, resolved.vars);
-    const mode = found.req.body?.mode || 'none';
-    const bodyText = mode === 'form'
-      ? new URLSearchParams(engine.substituteAll(found.req.body?.form, resolved.vars).map((r): [string, string] => [r.key, r.value ?? ''])).toString()
-      : mode !== 'none' ? engine.substitute(found.req.body?.text || '', resolved.vars) : undefined;
-    const snippets: GeneratedCode[] = generateCode(found.req, url, headers, bodyText);
-    const pick = await vscode.window.showQuickPick(snippets.map(s => ({ label: s.label, s })), { placeHolder: 'Generate client code' });
+    return {
+      vars: resolved.vars,
+      secretKeys: secretKeysForEnv(resolved.env),
+      oauthAccessToken
+    };
+  }
+
+  function rememberedSnippetLang(): SnippetLanguage {
+    const stored = ctx.workspaceState.get<string>('puffin.snippetLang');
+    return isSnippetLanguage(stored) ? stored : 'curl';
+  }
+
+  async function copySnippet(req: TLRequest, col: TLCollection | undefined, language: SnippetLanguage, keepPlaceholders: boolean, includeSecrets: boolean): Promise<void> {
+    const context = await snippetContext(req, col);
+    const result = snippetForRequest(req, col, context, language, { keepPlaceholders, includeSecrets });
+    const secretValues: string[] = [];
+    if (!includeSecrets) {
+      for (const key of context.secretKeys) {
+        const value = context.vars.get(key);
+        if (value) secretValues.push(value);
+      }
+      if (context.oauthAccessToken) secretValues.push(context.oauthAccessToken);
+    }
+    const code = includeSecrets ? result.code : scrubSecretValues(result.code, secretValues);
+    await vscode.env.clipboard.writeText(code);
+    const notes = [`Copied as ${result.label}.`];
+    if (!includeSecrets && code.includes(SECRET_PLACEHOLDER)) notes.push('Secret values were replaced with <SECRET>.');
+    if (result.warnings.length) notes.push(result.warnings.join(' '));
+    vscode.window.showInformationMessage(notes.join(' '));
+    await ctx.workspaceState.update('puffin.snippetLang', language);
+  }
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.generateCode', async (arg?: any) => {
+    const target = snippetTarget(arg);
+    if (!target) return;
+    if ((target.req.protocol || 'http') !== 'http') {
+      vscode.window.showWarningMessage(`Generate code only supports HTTP requests (this one is ${protocolLabel(target.req.protocol!)}).`);
+      return;
+    }
+    const pick = await vscode.window.showQuickPick(
+      SNIPPET_LANGUAGES.map(item => ({ label: item.label, description: item.id, language: item.id })),
+      { placeHolder: 'Generate client code' }
+    );
     if (!pick) return;
-    const doc = await vscode.workspace.openTextDocument({ content: pick.s.code, language: guessLanguage(pick.s.lang) });
+    const context = await snippetContext(target.req, target.col);
+    const keepPlaceholders = ctx.workspaceState.get<boolean>('puffin.snippetKeepPlaceholders') === true;
+    const result = snippetForRequest(target.req, target.col, context, pick.language, { keepPlaceholders, includeSecrets: false });
+    const secretValues: string[] = [];
+    for (const key of context.secretKeys) {
+      const value = context.vars.get(key);
+      if (value) secretValues.push(value);
+    }
+    if (context.oauthAccessToken) secretValues.push(context.oauthAccessToken);
+    const code = scrubSecretValues(result.code, secretValues);
+    const doc = await vscode.workspace.openTextDocument({ content: code, language: snippetVscodeLanguage(pick.language) });
     await vscode.window.showTextDocument(doc);
   }));
 
-  function buildFinalUrl(req: TLRequest, engine: VarEngine, vars: Map<string, string>): string {
-    let raw = engine.substitute(req.url, vars).trim();
-    if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
-    try {
-      const u = new URL(raw);
-      for (const q of engine.substituteAll(req.queryParams, vars)) {
-        if (q.enabled !== false && q.key) u.searchParams.append(q.key, q.value ?? '');
-      }
-      return u.toString();
-    } catch {
-      return raw;
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.copyRequestAsCode', async (arg?: any) => {
+    const target = snippetTarget(arg);
+    if (!target) {
+      vscode.window.showInformationMessage('Open or select a request to copy it as code.');
+      return;
     }
-  }
+    if ((target.req.protocol || 'http') !== 'http') {
+      vscode.window.showWarningMessage(`Copy as code only supports HTTP requests (this one is ${protocolLabel(target.req.protocol!)}).`);
+      return;
+    }
+    let language: SnippetLanguage = isSnippetLanguage(arg?.language) ? arg.language : rememberedSnippetLang();
+    let keepPlaceholders = !!arg?.keepPlaceholders;
+    let includeSecrets = !!arg?.includeSecrets;
+    if (!arg?.skipPick) {
+      const picked = await pickSnippetOptions();
+      if (!picked) return;
+      language = picked.language;
+      keepPlaceholders = picked.keepPlaceholders;
+      includeSecrets = picked.includeSecrets;
+      await ctx.workspaceState.update('puffin.snippetKeepPlaceholders', keepPlaceholders);
+    }
+    await copySnippet(target.req, target.col, language, keepPlaceholders, includeSecrets);
+  }));
 
-  function guessLanguage(lang: string): string {
-    switch (lang) {
-      case 'curl': return 'shellscript';
-      case 'node:axios': case 'node:fetch': return 'javascript';
-      case 'python:requests': return 'python';
-      case 'go:net-http': return 'go';
-      case 'java11:httpclient': return 'java';
-      case 'cs:httpclient': case 'csharp:httpclient': return 'csharp';
-      case 'php:curl': return 'php';
-      default: return 'plaintext';
-    }
+  function pickSnippetOptions(): Promise<{ language: SnippetLanguage; keepPlaceholders: boolean; includeSecrets: boolean } | undefined> {
+    let keepPlaceholders = ctx.workspaceState.get<boolean>('puffin.snippetKeepPlaceholders') === true;
+    let includeSecrets = false;
+    const last = rememberedSnippetLang();
+    const pick = vscode.window.createQuickPick<{ label: string; description?: string; language: SnippetLanguage }>();
+    pick.title = 'Copy Request as Code';
+    pick.placeholder = 'Choose a language. Use the buttons to keep {{variables}} or include secrets.';
+    const items = SNIPPET_LANGUAGES.map(item => ({
+      label: item.label,
+      description: item.id === last ? 'last used' : undefined,
+      language: item.id
+    }));
+    pick.items = [items.find(item => item.language === last)!, ...items.filter(item => item.language !== last)];
+    const refreshButtons = () => {
+      pick.buttons = [
+        {
+          iconPath: new vscode.ThemeIcon(keepPlaceholders ? 'check' : 'circle-outline'),
+          tooltip: keepPlaceholders ? 'Keeping {{variables}}' : 'Keep {{variables}} as placeholders'
+        },
+        {
+          iconPath: new vscode.ThemeIcon(includeSecrets ? 'key' : 'lock'),
+          tooltip: includeSecrets ? 'Secret values will be copied' : 'Include secret values'
+        }
+      ];
+    };
+    refreshButtons();
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = (value: { language: SnippetLanguage; keepPlaceholders: boolean; includeSecrets: boolean } | undefined) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      pick.onDidTriggerButton(button => {
+        const tip = button.tooltip || '';
+        if (tip.startsWith('Keep') || tip.startsWith('Keeping')) keepPlaceholders = !keepPlaceholders;
+        else includeSecrets = !includeSecrets;
+        refreshButtons();
+      });
+      pick.onDidAccept(() => {
+        const language = pick.selectedItems[0]?.language;
+        pick.hide();
+        finish(language ? { language, keepPlaceholders, includeSecrets } : undefined);
+      });
+      pick.onDidHide(() => { finish(undefined); pick.dispose(); });
+      pick.show();
+    });
   }
 
   // arg: request id, sidebar node, or { request } with an unsaved draft from the request panel
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.copyRequestAsCurl', async (arg?: any) => {
-    const draft: TLRequest | undefined = arg?.request;
-    const id = draft?.id ?? (typeof arg === 'string' ? arg : arg?.node?.id ?? lastSent?.requestId);
-    const found = id ? store.findRequest(id) : undefined;
-    const req = draft ?? found?.req;
-    if (!req) {
-      vscode.window.showInformationMessage('Open or select a request to copy it as cURL.');
-      return;
-    }
-    if ((req.protocol || 'http') !== 'http') {
-      vscode.window.showWarningMessage(`Copy as cURL only supports HTTP requests (this one is ${protocolLabel(req.protocol!)}).`);
-      return;
-    }
-    const resolved = await resolveVarsFor(found?.col);
-    const engine = varEngine();
-    const { command, warnings } = requestToCurl(req, s => engine.substitute(s, resolved.vars));
-    await vscode.env.clipboard.writeText(command);
-    vscode.window.showInformationMessage(['Copied as cURL.', ...warnings].join(' '));
+    const base = typeof arg === 'string' ? { requestId: arg } : (arg || {});
+    await vscode.commands.executeCommand('puffin.copyRequestAsCode', {
+      ...base,
+      language: 'curl',
+      keepPlaceholders: false,
+      includeSecrets: false,
+      skipPick: true
+    });
   }));
 
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.setAuthForRequest', async () => {
