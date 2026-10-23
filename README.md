@@ -61,6 +61,7 @@ The only calls Puffin makes off the machine are license validation, when you act
 - **Body**: JSON · XML · Text · Form URL-encoded · Multipart form (text or file) · GraphQL · Binary file
 - Resolved URL and header preview, with a count of undefined `{{variables}}` next to Send
 - Auto `Content-Type` per body mode; pretty-printed JSON responses; raw/headers/timeline views
+- **Pin snapshot** stores one known-good response on the request (status, selected headers, body) in `puffin-data.json`. The response **Diff** view lists added, removed, and changed JSON paths. Ignore volatile fields with one path per line (`$.timestamp`, `$.data[*].id`). `content-type` is compared unless you list other headers
 - Response pane **below or to the right** of the request editor (`puffin.responseLayout`, or Bottom / Right in the request chrome)
 
 ### Environments
@@ -113,6 +114,10 @@ puffin run --collection "My API" --data rows.csv --data-file ./puffin-data.json 
 # Git-native multi-file storage. Run history is written to run-history.json (git-ignored).
 puffin run --collection "My API" --data-dir ./puffin-data \
   --junit junit.xml --json report.json --report-flaky
+
+# Snapshot diff. --snapshot exits 1 on drift. --update-snapshots re-pins.
+puffin run --collection "My API" --snapshot --junit junit.xml
+puffin run --collection "My API" --update-snapshots
 ```
 
 `--report-flaky` prints flaky and slow requests after the summary, including after a `--data` run. It does not change the exit code. Each data row is recorded as its own result. Pass `--run-history <file>` (or `PUFFIN_RUN_HISTORY`) when you are not using `--data-dir`. Single-file runs do not record history unless that path is set, so `puffin-data.json` stays free of results, bodies, and secrets. Row values are not written into run history.
@@ -127,7 +132,9 @@ GitHub Action example:
     PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
 ```
 
-Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, or `--contract` finds drift. `--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
+Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, `--contract` finds drift, or `--snapshot` finds drift. `--snapshot` compares each response with the snapshot pinned on that request. Drift in status, a selected header, or a JSON path is a failed test in the summary and in the JUnit report. Requests with no snapshot are skipped; if none of the requests in the run have one, the exit code is 1. `--update-snapshots` re-pins from this run and does not fail on drift. One snapshot is stored per request. With `--data`, every row is compared with that snapshot, and `--update-snapshots` keeps the last row. Ignore paths are the ones saved on the request.
+
+`--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
