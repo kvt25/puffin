@@ -5,6 +5,7 @@ import { VarEngine, ResolvedVars } from './vars';
 import { runScripts, ScriptContextResult } from './sandbox';
 import { prepareRequest, varsWithInheritance } from './inherit';
 import { evaluateSavedAssertions } from './assertions';
+import { checkContract, contractAssertionRows } from './contract';
 
 export interface RunnerItemResult {
   requestId: string;
@@ -43,6 +44,8 @@ export interface RunnerRunOptions {
   onlyRequestIds?: string[];
   /** Collection used to inherit auth, headers, and variables. */
   collection?: TLCollection;
+  /** OpenAPI document. When set, drift findings are failed assertions. Pro. */
+  contract?: { document: any };
   /** Persist pm.environment.set / unset onto the active or linked environment. */
   onScriptVars?: (
     envId: string | undefined,
@@ -198,6 +201,19 @@ export class CollectionRunner {
             ? evaluateSavedAssertions(res.response.status, res.response.bodyText, stored.assertions)
             : evaluateSavedAssertions(undefined, undefined, stored.assertions);
           testOut = [...testOut, ...extra];
+        }
+
+        if (runOpts.contract && res.response && (stored.protocol || 'http') === 'http') {
+          const check = checkContract(runOpts.contract.document, {
+            method: stored.method,
+            urlTemplate: stored.url,
+            url: res.request.url,
+            status: res.response.status,
+            headers: res.response.headers,
+            bodyText: res.response.bodyText
+          });
+          res.contract = check;
+          testOut = [...testOut, ...contractAssertionRows(check)];
         }
 
         const passed = testOut.filter(t => t.pass).length;

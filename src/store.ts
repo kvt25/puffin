@@ -133,6 +133,16 @@ export class Store {
     await this.persist({ kind: 'collection', collectionId: col.id });
   }
 
+  /** Link or clear the OpenAPI document used for contract checks. */
+  async setOpenApiLink(collectionId: string, specPath: string | undefined): Promise<void> {
+    const col = this.findCollection(collectionId);
+    if (!col) return;
+    if (specPath) col.openapi = { path: specPath };
+    else delete col.openapi;
+    col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: col.id });
+  }
+
   async deleteCollection(id: string): Promise<void> {
     this.data.collections = this.data.collections.filter(c => c.id !== id);
     await this.persist({ kind: 'collection-removed', collectionId: id });

@@ -183,12 +183,20 @@ export function isFolder(n: Node): n is TLFolder {
   return (n as TLFolder).kind === 'folder' && Array.isArray((n as TLFolder).children);
 }
 
+/** OpenAPI 3 file linked to a collection. Contract checks use it on send and in runs. Pro. */
+export interface OpenApiLink {
+  /** Workspace-relative or absolute path to a JSON or YAML document. */
+  path: string;
+}
+
 export interface TLCollection {
   id: string;
   name: string;
   description?: string;
   root: TLFolder;
   envIds: string[];
+  /** Linked spec for contract drift checks. Ignored unless the user has Pro. */
+  openapi?: OpenApiLink;
   /** Inherited by requests whose auth type is `inherit`. */
   auth?: AuthConfig;
   headers?: KV[];

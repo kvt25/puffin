@@ -8,6 +8,7 @@ import { exportToPostmanV21 } from './postman-import';
 import { CollectionRunner, RunnerRunReport } from './runner';
 import { prepareRequest, varsWithInheritance } from './inherit';
 import { evaluateSavedAssertions } from './assertions';
+import { checkContract, contractAssertionRows, loadOpenApiText, resolveSpecPath, specPathForStorage } from './contract';
 import { folderToHttp, parseHttp } from './httpFile';
 import { HttpCodeLensProvider } from './httpLens';
 import { editInheritedSettings } from './inheritPanel';
@@ -342,6 +343,23 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       : evaluateSavedAssertions(undefined, undefined, req.assertions);
     if (declarative.length) tests = [...(tests || []), ...declarative];
 
+    const linked = await linkedContract(col);
+    if (linked && 'error' in linked) {
+      result.contract = { matched: false, findings: [], error: `OpenAPI spec: ${linked.error}` };
+    } else if (linked && result.response && (req.protocol || 'http') === 'http') {
+      const check = checkContract(linked.doc, {
+        method: req.method,
+        urlTemplate: req.url,
+        url: result.request.url,
+        status: result.response.status,
+        headers: result.response.headers,
+        bodyText: result.response.bodyText
+      });
+      result.contract = check;
+      const rows = contractAssertionRows(check);
+      if (rows.length) tests = [...(tests || []), ...rows];
+    }
+
     result.tests = tests;
     result.scriptLogs = logs;
     lastSent = { requestId: req.id, req: { ...req }, result };
@@ -373,6 +391,22 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         ? new URLSearchParams(engine.substituteAll(req.body?.form, vars).filter(r => r.enabled !== false).map((r): [string, string] => [r.key, r.value ?? ''])).toString()
         : engine.substitute(req.body?.text || '', vars);
     return { url: engine.substitute(req.url, vars), method: req.method, headers, bodyText, bodyMode: mode };
+  }
+
+  async function linkedContract(col?: TLCollection): Promise<{ doc: any } | { error: string } | undefined> {
+    if (!col?.openapi?.path) return undefined;
+    if (!isProState(getLicenseState())) return undefined;
+    try {
+      const roots = [
+        vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '',
+        store.filePath ? path.dirname(store.filePath) : ''
+      ];
+      const abs = resolveSpecPath(col.openapi.path, roots);
+      const bytes = await vscode.workspace.fs.readFile(vscode.Uri.file(abs));
+      return { doc: loadOpenApiText(Buffer.from(bytes).toString('utf8')) };
+    } catch (e: any) {
+      return { error: e.message || String(e) };
+    }
   }
 
   async function pushHistory(req: TLRequest, result: SendResultLike, col?: TLCollection): Promise<void> {
@@ -714,6 +748,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       vscode.window.showErrorMessage(e.message || String(e));
       return;
     }
+    const linked = await linkedContract(col);
+    if (linked && 'error' in linked) {
+      vscode.window.showErrorMessage(`OpenAPI spec: ${linked.error}`);
+      return;
+    }
+    const contractDoc = linked && 'doc' in linked ? linked.doc : undefined;
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Running "${label}"`, cancellable: true },
       async (progress, token) => {
@@ -733,6 +773,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
             {
               iterationCount: opts.iterations, delayMs: opts.delayMs, dataRows: opts.dataRows,
               onlyRequestIds: opts.onlyIds, collection: col,
+              contract: contractDoc ? { document: contractDoc } : undefined,
               onScriptVars: async (envId, setVars, unsetVars, setGlobals) => {
                 await persistScriptVars(envId, { ...setVars, ...(setGlobals || {}) }, unsetVars);
               }
@@ -1004,6 +1045,40 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       await vscode.workspace.fs.writeFile(uri, Buffer.from(json, 'utf8'));
       vscode.window.showInformationMessage(`Exported OpenAPI to ${uri.fsPath}`);
     }
+  }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.linkOpenApi', async (arg?: any) => {
+    if (!await requirePro(ctx, getLicenseState, 'OpenAPI contract')) return;
+    const col = resolveCollectionArg(arg) || await pickCollection('Link an OpenAPI spec to which collection?');
+    if (!col) return;
+    if (col.openapi?.path) {
+      const pick = await vscode.window.showQuickPick([
+        { label: 'Choose a different OpenAPI file…', action: 'choose' as const },
+        { label: 'Unlink OpenAPI spec', description: col.openapi.path, action: 'unlink' as const }
+      ], { placeHolder: `OpenAPI spec for ${col.name}` });
+      if (!pick) return;
+      if (pick.action === 'unlink') {
+        await store.setOpenApiLink(col.id, undefined);
+        vscode.window.showInformationMessage(`Unlinked OpenAPI spec from ${col.name}.`);
+        return;
+      }
+    }
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      title: 'Select an OpenAPI 3 JSON or YAML file',
+      filters: { OpenAPI: ['json', 'yaml', 'yml'] }
+    });
+    if (!picked?.[0]) return;
+    try {
+      const bytes = await vscode.workspace.fs.readFile(picked[0]);
+      loadOpenApiText(Buffer.from(bytes).toString('utf8'));
+    } catch (e: any) {
+      vscode.window.showErrorMessage(`OpenAPI spec: ${e.message || e}`);
+      return;
+    }
+    const stored = specPathForStorage(picked[0].fsPath, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+    await store.setOpenApiLink(col.id, stored);
+    vscode.window.showInformationMessage(`Linked OpenAPI spec to ${col.name}. Sends and collection runs will check drift.`);
   }));
 
   // ---------------- AI (BYOK, Pro) ----------------
