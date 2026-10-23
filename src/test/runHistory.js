@@ -353,6 +353,39 @@ async function runCliProof(test, secret) {
       assert.ok(slow.every(entry => entry.pass));
       assert.ok(slow.every(entry => entry.contractDrift === 0));
     });
+
+    await test('puffin run --data records each row and --report-flaky prints flaky and slow', async () => {
+      hits.flaky = 0;
+      hits.slow = 0;
+      const dataFile = path.join(root, 'data-driven.json');
+      const historyFile = path.join(root, 'data-history.json');
+      const rows = path.join(root, 'rows.csv');
+      const rowSecret = 'row-secret-value';
+      fs.writeFileSync(rows, `n,token\n1,${rowSecret}\n2,${rowSecret}\n3,${rowSecret}\n4,${rowSecret}\n5,${rowSecret}\n6,${rowSecret}\n`);
+      writeSingle(dataFile, collection(base));
+      const before = fs.readFileSync(dataFile, 'utf8');
+      const result = await runCli([
+        'run', '--collection', 'Health', '--data', rows, '--data-file', dataFile, '--run-history', historyFile,
+        '--license-key', 'PF-TEST-health', '--timeout', '10000', '--report-flaky'
+      ]);
+      assert.strictEqual(result.code, 1, result.stderr + result.stdout);
+      assert.match(result.stdout, /Iterations: 6  Passed: 3  Failed: 3/);
+      assert.match(result.stdout, /iter 1  pass/);
+      assert.match(result.stdout, /iter 6  fail/);
+      assert.match(result.stdout, /FLAKY  Flaky ping  5 flips in last 10/);
+      assert.match(result.stdout, /SLOW  Slow list/);
+      assert.doesNotMatch(result.stdout, /Steady/);
+      assert.doesNotMatch(result.stdout, new RegExp(rowSecret));
+      assert.strictEqual(fs.readFileSync(dataFile, 'utf8'), before);
+      const saved = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
+      const text = JSON.stringify(saved);
+      assert.ok(!text.includes(secret), text);
+      assert.ok(!text.includes(rowSecret), text);
+      assert.strictEqual(saved.requests['flaky-ping'].length, 6);
+      assert.strictEqual(saved.requests['slow-list'].length, 6);
+      assert.strictEqual(saved.requests['steady'].length, 6);
+      assert.deepStrictEqual(saved.requests['flaky-ping'].map(entry => entry.pass), [true, false, true, false, true, false]);
+    });
   } finally {
     await new Promise(resolve => server.close(resolve));
     fs.rmSync(root, { recursive: true, force: true });

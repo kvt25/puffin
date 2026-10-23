@@ -515,6 +515,7 @@ ${RUN_HISTORY_CSS}
       request: [
         { label: 'Open', command: 'puffin.openRequest' },
         { label: 'Send', command: 'puffin.sendRequest' },
+        { label: 'Run Request', command: 'puffin.runRequest' },
         { sep: true },
         { label: 'Rename', command: 'puffin.renameRequest' },
         { label: 'Duplicate', command: 'puffin.duplicateRequest' },

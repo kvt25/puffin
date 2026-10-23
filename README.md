@@ -89,11 +89,11 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Pro: **✨ Gen tests** button generates assertions from the last response with your AI key
 
 ### Collection Runner
-- Run a whole collection, or one folder, with N iterations and inter-request delay
+- Run a request, folder, or collection, with N iterations and inter-request delay
 - Progress with cancellation; variables set by scripts, and values copied by extracts, persist across requests in a run and are saved to the environment or the collection
-- HTML report: per-request status/time/size, assertion results, script logs, response bodies, **Flaky** / **Slow** badges, and **Re-run failed**
-- **Run history** (sends, folder runs, collection runs, and `puffin run`) keeps the last 50 results per request outside `puffin-data.json`. The History tab draws a duration sparkline and pass/fail dots. A request is **Flaky** after two or more pass/fail flips in the last 10 runs, and **Slow** when the latest duration is above twice its recent median and above 200ms. `Puffin: Clear Run History` deletes that file. `puffin.runHistoryLimit` changes the cap (1–500)
-- Pro: **data-driven runs** — pick a CSV/JSON file, one iteration per row
+- HTML report: per-request status/time/size, assertion results, script logs, response bodies, **Flaky** / **Slow** badges, and **Re-run failed**. A data-driven run is an iteration table; click a row for that iteration's request and response. Re-run failed sends the failed rows again
+- **Run history** (sends, folder runs, collection runs, and `puffin run`) keeps the last 50 results per request outside `puffin-data.json`. Each data-file row is one entry. The History tab draws a duration sparkline and pass/fail dots. A request is **Flaky** after two or more pass/fail flips in the last 10 runs, and **Slow** when the latest duration is above twice its recent median and above 200ms. `Puffin: Clear Run History` deletes that file. `puffin.runHistoryLimit` changes the cap (1–500)
+- Pro: **data-driven runs** — pick a CSV (header row) or JSON array. Each row is one iteration. Its columns win over environment and collection variables for that iteration only and are not saved. Extracts and scripts still chain to later requests in the same iteration
 
 ### Agent drafts
 Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). `Puffin: Draft requests from changes` (and `puffin_draftFromChanges`) does the same from a git diff: it finds added or changed Spring, Express, and FastAPI routes, matches them to saved requests, and stages drafts. It does not call an AI provider. Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
@@ -105,8 +105,9 @@ Language-model tools in the editor can read Puffin capabilities and local contex
 yarn cli run --collection "My API" --env staging --junit report.xml \
   --license-key "$PUFFIN_LICENSE"
 
-# Data-driven run against the default collection file
+# Data-driven run. --report-flaky prints after the iteration summary and does not change the exit code.
 puffin run --collection "My API" --data rows.csv --data-file ./puffin-data.json \
+  --run-history ./run-history.json --report-flaky \
   --junit junit.xml --json report.json
 
 # Git-native multi-file storage. Run history is written to run-history.json (git-ignored).
@@ -114,7 +115,7 @@ puffin run --collection "My API" --data-dir ./puffin-data \
   --junit junit.xml --json report.json --report-flaky
 ```
 
-`--report-flaky` prints flaky and slow requests after the summary. It does not change the exit code. Pass `--run-history <file>` (or `PUFFIN_RUN_HISTORY`) when you are not using `--data-dir`. Single-file runs do not record history unless that path is set, so `puffin-data.json` stays free of results, bodies, and secrets.
+`--report-flaky` prints flaky and slow requests after the summary, including after a `--data` run. It does not change the exit code. Each data row is recorded as its own result. Pass `--run-history <file>` (or `PUFFIN_RUN_HISTORY`) when you are not using `--data-dir`. Single-file runs do not record history unless that path is set, so `puffin-data.json` stays free of results, bodies, and secrets. Row values are not written into run history.
 
 GitHub Action example:
 
@@ -126,7 +127,7 @@ GitHub Action example:
     PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
 ```
 
-Exit code is 1 when any assertion fails, any request errors, or `--contract` finds drift. `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
+Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, or `--contract` finds drift. `--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
