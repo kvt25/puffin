@@ -30,6 +30,18 @@ When the operator corrects a repeated mistake, fix it at the highest level that 
 | Use **yarn** only. Do not keep a `package-lock.json` next to `yarn.lock`. | `yarn check:agents` (`yarn-lockfile.js`). `.gitignore` ignores `package-lock.json` except `scripts/fixtures/**/package-lock.json`. | Lint/CI | Cannot stop `npm install` locally; fail the PR instead |
 | In webview scripts embedded in TS templates, write `.split('\\n')` / `.join('\\n')` not `'\n'` | `yarn check:agents` (`webview-escapes.js`) | Lint/CI | Ideal fix is extracting client JS out of templates (architecture); not done yet to keep the change small |
 | After code changes that should show in VS Code, run `yarn reinstall` — do not tell the user to Reload Window | `.cursor/rules/reinstall-vscode.mdc` (alwaysApply) + `reinstall.js` keeps script/rule present | Docs + script presence | Cannot lint agent speech; switching to Extension Development Host would change how the operator runs the extension |
+| Language-model tools stay visible to editor agents. Every `languageModelTools` entry has `canBeReferencedInPrompt: true`, a `userDescription`, an `icon`, and a `modelDescription`. `puffin_runRequest` is contributed and registered, and `prepareInvocation` returns `confirmationMessages`. `activationEvents` includes `onStartupFinished` and `onLanguageModelTool:<name>` so tools register without opening a `.http` file | `yarn check:agents` (`lm-tools.js`) | Lint/CI | Visibility is package.json metadata plus a registration string; a generated contribution schema would be a larger change than the lint |
+
+## Agent catalog
+
+Editor agents (GitHub Copilot agent mode and other VS Code language-model tools) call these `puffin_*` tools. They register on startup and when a tool is invoked, without opening a `.http` file.
+
+1. `puffin_draftFromChanges` or `puffin_listRequests` finds the request for a changed route.
+2. `puffin_runRequest` sends a saved request id or a staged draft id. `env`, `variables`, `pathParams`, and `headers` apply to that send only and are not saved. Localhost can skip the Allow prompt (`puffin.agent.autoAllowLocalhost`, default true). Any other host asks first.
+3. The result and `puffin_getRunResult` return status, timing, selected headers, a JSON body capped at 32KB, extracts, and assertions. Secrets are `<SECRET>`.
+4. The agent queries its own database tool with ids from extracts or the body. Puffin does not query databases.
+
+`puffin_getCapabilities` returns that workflow. `puffin send` on the CLI is free for localhost, 127.0.0.1, and ::1. `puffin run` stays Pro.
 
 ## Git
 

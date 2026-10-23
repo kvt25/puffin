@@ -28,13 +28,13 @@ Product screenshots are not in this release yet. Capture the real VS Code UI and
 
 ## Free vs Pro
 
-**Free forever** (commercial use OK): everything below except the Pro list — unlimited collections, folders, requests, environments, secrets, all HTTP auth, scripts, runner, cURL import, Postman export, history, and the agent draft tools.
+**Free forever** (commercial use OK): everything below except the Pro list — unlimited collections, folders, requests, environments, secrets, all HTTP auth, scripts, runner, cURL import, Postman export, history, the agent draft tools, and `puffin send` when the resolved host is localhost, 127.0.0.1, or ::1.
 
 **Solo Pro** ($59 lifetime launch, or $6/mo): 30-day trial included, then activate with a license key (`Puffin: Activate Pro License`).
 
 - **WebSocket / SSE / gRPC** request types in the same editor (Protocol tab)
 - **Git-native storage**: per-collection JSON files with clean diffs (`Puffin: Migrate to Git-Native Multi-File Storage`)
-- **CLI + CI**: `puffin run` with JUnit/JSON reports and exit codes
+- **CLI + CI**: `puffin run` with JUnit/JSON reports and exit codes. `puffin send` to any host other than localhost, 127.0.0.1, or ::1
 - **Data-driven runs**: CSV/JSON rows in the runner and CLI
 - **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0, and check live responses for contract drift
 - **BYOK AI**: explain responses, generate `pm.test` assertions with your own key (OpenAI-compatible or Anthropic)
@@ -43,7 +43,7 @@ Product screenshots are not in this release yet. Capture the real VS Code UI and
 
 Collections, environments, history, and secrets stay on your machine. Secret variables use VS Code SecretStorage and are not written to the data file. Puffin does not send telemetry and does not require an account.
 
-The only calls Puffin makes off the machine are license validation, when you activate Pro, and AI requests you start with your own key. Agent tools return capabilities, collection revisions, and redacted run results. They do not return secret values, history, or request bodies.
+The only calls Puffin makes off the machine are license validation, when you activate Pro, AI requests you start with your own key, and HTTP requests you send (including `puffin_runRequest` after you allow a non-local host). Agent tools return capabilities, collection revisions, and redacted run results: status, timing, selected headers, a JSON body capped at 32KB, extracts, and assertions. Secret values are `<SECRET>`. They do not return environment secret values or history.
 
 ## Features
 
@@ -97,6 +97,37 @@ The only calls Puffin makes off the machine are license validation, when you act
 
 ### Agent drafts
 Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). `Puffin: Draft requests from changes` (and `puffin_draftFromChanges`) does the same from a git diff: it finds added or changed Spring, Express, and FastAPI routes, matches them to saved requests, and stages drafts. It does not call an AI provider. Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
+
+### Copilot and other editor agents
+The tools register without opening a `.http` file. `puffin_getCapabilities` tells the agent to do this:
+
+1. Find the request with `puffin_draftFromChanges` (git diff or ref range) or `puffin_listRequests`.
+2. Send it with `puffin_runRequest`. Pass the saved request id or the staged draft id, plus `env`, `variables`, `pathParams`, and `headers` for this call only. Puffin does not save those overrides. Localhost, 127.0.0.1, and ::1 send without an extra confirmation when `puffin.agent.autoAllowLocalhost` is true (the default). Any other host asks you to allow the send.
+3. Read status, timing, selected headers, the JSON body (capped at 32KB, `truncated` when the rest was cut), extracts, and assertions. Secrets are `<SECRET>`. `puffin_getRunResult` returns the same shape.
+4. Query the database with the agent's own database tool, using ids from `extracts` or the JSON body. Puffin does not connect to a database.
+
+Copy this into `.github/copilot-instructions.md`:
+
+```markdown
+## Puffin
+
+When an API route changes, use Puffin's tools. Do not shell out to the Puffin CLI unless those tools are unavailable.
+
+1. Find the request with #puffinDraftFromChanges (git diff or ref range) or #puffinListRequests.
+2. Send it with #puffinRunRequest. Pass the saved request id or the staged draft id. Pass env, variables, pathParams, and headers for this call only. Puffin does not save them. Localhost may send immediately; other hosts ask the user to allow the send.
+3. Read status, timing, headers, body (capped, with truncated), extracts, and assertions. Secret values are <SECRET>.
+4. Query the database with your own database tool, using ids from extracts or the JSON body. Do not expect Puffin to query a database.
+```
+
+### CLI
+
+`puffin send` runs one saved request. It is free when the resolved URL host is localhost, 127.0.0.1, or ::1. It does not follow redirects. `--env` and `--var` apply to that send only and are not saved. `--json` prints the masked result. Any other host needs a Pro license.
+
+```bash
+puffin send "Get user" --env local --var id=42 --var tenant=acme --json
+```
+
+`puffin run` and its flags (`--data`, `--junit`, `--contract`, and the rest) stay Pro.
 
 ### CLI / CI (Pro)
 

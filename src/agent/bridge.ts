@@ -10,6 +10,12 @@ import {
 import type { SendResult } from '../sender';
 import { Store } from '../store';
 import { VarEngine } from '../vars';
+import {
+  AgentExtractValue, assertionsForSend, extractsForSend, headerSecretValues, shapeAgentResponse
+} from './agentResult';
+import {
+  RunRequestInput, normalizeRunInput, prepareSendable, previewResolvedUrl, resolveRunEnvironment, shouldConfirmRequest
+} from './runRequest';
 import { formatChecks, parseChecks } from '../assertions';
 import {
   AgentProposal, WorkingCase, WorkingInput,
@@ -22,7 +28,7 @@ import {
   containsApproved, loadDraftBundleSchema, validateDraftBundle
 } from './schema';
 import {
-  PREVIEW_MAX_CHARS, AssertionResult, boundPreview, collectionRevision, evaluateAssertions,
+  PREVIEW_MAX_CHARS, AssertionResult, collectionRevision, evaluateAssertions,
   isLocalHttpUrl, redactText, requestFingerprint, sha256, stableStringify
 } from './safety';
 
@@ -34,6 +40,8 @@ export interface AgentBridgeDeps {
   resolveVars: (col: TLCollection | undefined) => Promise<{ env: TLEnvironment | undefined; vars: Map<string, string> }>;
   /** Must send the request once, without redirects, retries, or a proxy. */
   send: (req: TLRequest, ctx: { vars: Map<string, string>; signal?: AbortSignal }) => Promise<SendResult>;
+  /** Activity history and run history for puffin_runRequest. Failures are ignored by the caller. */
+  recordHistory?: (req: TLRequest, result: SendResult, col: TLCollection | undefined) => Promise<void>;
   openReview?: (draftId: string) => void | Promise<void>;
   /** Cached OAuth2 access token. The code tool redacts it and never returns the value. */
   readOAuthToken?: (requestId: string) => Promise<string | undefined>;
@@ -88,9 +96,15 @@ export interface RedactedCaseResult {
   httpStatus?: number;
   httpStatusText?: string;
   durationMs?: number;
+  timing?: { durationMs: number };
+  headers?: Record<string, string>;
+  body?: { json?: unknown; text: string; truncated: boolean; bytes: number };
+  extracts?: AgentExtractValue[];
   assertions: AssertionResult[];
   preview?: string;
   error?: string;
+  url?: string;
+  requestId?: string;
 }
 
 export interface RedactedRunResult {
@@ -100,14 +114,28 @@ export interface RedactedRunResult {
   revision: number;
   status: 'passed' | 'assertion-failed' | 'transport-error' | 'cancelled' | 'unresolved-inputs' | 'stale-approval' | 'blocked-url';
   durationMs: number;
+  timing?: { durationMs: number };
+  httpStatus?: number;
+  headers?: Record<string, string>;
+  body?: { json?: unknown; text: string; truncated: boolean; bytes: number };
+  extracts?: AgentExtractValue[];
+  assertions?: AssertionResult[];
   cases: RedactedCaseResult[];
 }
 
 type RunStatus = RedactedRunResult['status'];
 
+interface PlannedSend {
+  caseKey: string;
+  request: TLRequest;
+  vars: Map<string, string>;
+  col?: TLCollection;
+  previewUrl: string;
+}
+
 export class AgentBridge {
   private readonly drafts = new Map<string, StagedDraft>();
-  private readonly runs = new Map<string, RedactedRunResult>();
+  private readonly runs = new Map<string, Record<string, unknown>>();
   private readonly listeners = new Set<() => void>();
   private readonly substitute = new VarEngine(() => [], async () => undefined, () => null);
 
@@ -135,8 +163,15 @@ export class AgentBridge {
         inheritedScripts: false,
         deletes: false,
         previewMaxChars: PREVIEW_MAX_CHARS,
+        agentBodyMaxBytes: 32 * 1024,
         agentApproval: false
-      }
+      },
+      workflow: [
+        'Find the request with puffin_draftFromChanges (a git diff or ref range) or puffin_listRequests.',
+        'Call puffin_runRequest with the saved request id or the staged draft id. Pass env, variables, pathParams, and headers for this send only. They are not saved. Localhost, 127.0.0.1, and ::1 can send without an extra confirmation. Any other host asks the user to allow the send.',
+        'Read status, timing, selected headers, the JSON body (capped at 32KB, truncated when cut), extracts, and assertions. Secret values are replaced with <SECRET>.',
+        'Query your own database tool with ids from extracts or the JSON body. Puffin does not query databases.'
+      ]
     };
   }
 
@@ -344,7 +379,112 @@ export class AgentBridge {
   runResult(runId: string): Record<string, unknown> {
     const result = this.runs.get(runId);
     if (!result) return { ok: false, error: 'not-found' };
-    return result as unknown as Record<string, unknown>;
+    return result;
+  }
+
+  /**
+   * Side-effect free. VS Code calls this from prepareInvocation before the Allow prompt.
+   * Localhost can skip confirmation when autoAllowLocalhost is true (the default).
+   */
+  async prepareRunRequest(raw: unknown, opts?: { autoAllowLocalhost?: boolean }): Promise<{
+    invocationMessage: string;
+    confirmationMessages?: { title: string; message: string };
+  }> {
+    const autoAllow = opts?.autoAllowLocalhost !== false;
+    const plan = await this.planRun(normalizeRunInput(raw));
+    if ('error' in plan) return { invocationMessage: 'Sending a Puffin request' };
+    const lines = plan.targets.map(target => `${target.request.method} ${scrubSecretValues(target.previewUrl, plan.secrets)}`);
+    const invocationMessage = plan.targets.length === 1
+      ? `Sending ${plan.targets[0].request.name}`
+      : `Sending ${plan.targets.length} Puffin requests`;
+    const needsConfirm = plan.targets.some(target => shouldConfirmRequest(target.previewUrl, autoAllow));
+    if (!needsConfirm) return { invocationMessage };
+    return {
+      invocationMessage,
+      confirmationMessages: {
+        title: 'Send request with Puffin?',
+        message: `Puffin will send:\n${lines.join('\n')}`
+      }
+    };
+  }
+
+  /**
+   * Send a saved request or every case in a staged draft.
+   * Variable, path, header, and env overrides are not written back.
+   * History is recorded when the host provides recordHistory.
+   */
+  async runRequest(raw: unknown): Promise<Record<string, unknown>> {
+    const plan = await this.planRun(normalizeRunInput(raw));
+    if ('error' in plan) return { ok: false, error: plan.error };
+    const runId = `run_${genId()}`;
+    const started = Date.now();
+    const cases: Record<string, unknown>[] = [];
+    let status: 'passed' | 'assertion-failed' | 'transport-error' = 'passed';
+    for (const target of plan.targets) {
+      let sent: SendResult;
+      try {
+        sent = await this.deps.send(target.request, { vars: target.vars });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        sent = {
+          request: { method: target.request.method, url: target.previewUrl, headers: {} },
+          error: message,
+          timeline: []
+        };
+      }
+      const assertions = assertionsForSend(sent, target.request);
+      const extracts = extractsForSend(target.request, sent);
+      const shaped = shapeAgentResponse({ sent, assertions, extracts, secrets: plan.secrets });
+      const caseStatus: 'passed' | 'assertion-failed' | 'transport-error' = !sent.response || sent.error
+        ? 'transport-error'
+        : assertions.some(item => !item.pass) ? 'assertion-failed' : 'passed';
+      if (caseStatus === 'transport-error') status = 'transport-error';
+      else if (caseStatus === 'assertion-failed' && status === 'passed') status = 'assertion-failed';
+      sent.tests = assertions.map(item => ({ name: item.name, pass: item.pass, error: item.error }));
+      if (this.deps.recordHistory) {
+        try { await this.deps.recordHistory(target.request, sent, target.col); }
+        catch { /* history is best-effort */ }
+      }
+      cases.push({
+        caseKey: target.caseKey,
+        name: target.request.name,
+        requestId: target.request.id,
+        status: caseStatus,
+        httpStatus: shaped.httpStatus,
+        httpStatusText: shaped.httpStatusText,
+        durationMs: shaped.durationMs,
+        timing: shaped.timing,
+        headers: shaped.headers,
+        body: shaped.body,
+        extracts: shaped.extracts,
+        assertions,
+        url: shaped.url,
+        error: shaped.error
+      });
+    }
+    const durationMs = Date.now() - started;
+    const payload: Record<string, unknown> = {
+      ok: true,
+      runId,
+      draftId: plan.draftId ?? null,
+      requestId: plan.requestId ?? null,
+      status,
+      durationMs,
+      timing: { durationMs },
+      cases
+    };
+    if (cases.length === 1) {
+      const one = cases[0];
+      for (const key of ['httpStatus', 'httpStatusText', 'headers', 'body', 'extracts', 'assertions', 'url']) {
+        payload[key] = one[key];
+      }
+    }
+    let scrubbed = payload;
+    try {
+      scrubbed = JSON.parse(scrubSecretValues(JSON.stringify(payload), plan.secrets)) as Record<string, unknown>;
+    } catch { /* keep the already masked payload */ }
+    this.runs.set(runId, scrubbed);
+    return scrubbed;
   }
 
   latestDraftId(): string | undefined {
@@ -581,17 +721,26 @@ export class AgentBridge {
       draft.abort = undefined;
     }
 
+    const durationMs = Date.now() - started;
     const result: RedactedRunResult = {
       ok: true,
       runId,
       draftId: draft.draftId,
       revision: draft.revision,
       status,
-      durationMs: Date.now() - started,
+      durationMs,
+      timing: { durationMs },
       cases
     };
+    if (cases.length === 1) {
+      result.httpStatus = cases[0].httpStatus;
+      result.headers = cases[0].headers;
+      result.body = cases[0].body;
+      result.extracts = cases[0].extracts;
+      result.assertions = cases[0].assertions;
+    }
     const scrubbed = scrubResult(result, secrets);
-    this.runs.set(runId, scrubbed);
+    this.runs.set(runId, scrubbed as unknown as Record<string, unknown>);
     draft.updatedAt = Date.now();
     this.emit();
     return scrubbed as unknown as Record<string, unknown>;
@@ -736,25 +885,43 @@ export class AgentBridge {
       return { caseKey: working.caseKey, name: working.name, status: 'cancelled', assertions: [] };
     }
     if (sent.error || !sent.response) {
+      const shaped = shapeAgentResponse({ sent, assertions: [], extracts: [], secrets, preview: true });
       return {
         caseKey: working.caseKey,
         name: working.name,
         status: 'transport-error',
         assertions: [],
-        error: redactText(sent.error || 'Request failed', secrets)
+        error: shaped.error || redactText(sent.error || 'Request failed', secrets),
+        timing: shaped.timing,
+        headers: shaped.headers,
+        body: shaped.body,
+        extracts: [],
+        preview: shaped.preview
       };
     }
     const assertions = evaluateAssertions(sent.response.status, sent.response.bodyText, expectedStatus, checks);
     const failed = assertions.some(item => !item.pass);
+    const shaped = shapeAgentResponse({
+      sent,
+      assertions,
+      extracts: [],
+      secrets,
+      preview: true
+    });
     return {
       caseKey: working.caseKey,
       name: working.name,
       status: failed ? 'assertion-failed' : 'passed',
-      httpStatus: sent.response.status,
-      httpStatusText: sent.response.statusText,
-      durationMs: sent.response.timeMs,
+      httpStatus: shaped.httpStatus,
+      httpStatusText: shaped.httpStatusText,
+      durationMs: shaped.durationMs,
+      timing: shaped.timing,
+      headers: shaped.headers,
+      body: shaped.body,
+      extracts: shaped.extracts,
       assertions,
-      preview: boundPreview(sent.response.bodyText || '', secrets)
+      preview: shaped.preview,
+      url: shaped.url
     };
   }
 
@@ -931,6 +1098,123 @@ export class AgentBridge {
   private absoluteHttpUrl(raw: string): string {
     const trimmed = raw.trim();
     return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  }
+
+  private async planRun(input: RunRequestInput): Promise<{ error: string } | {
+    targets: PlannedSend[];
+    secrets: string[];
+    draftId?: string;
+    requestId?: string;
+  }> {
+    if (input.requestId) {
+      const found = this.deps.store.findRequest(input.requestId);
+      if (!found) return { error: 'Request not found.' };
+      return this.planSaved(found.col, found.req, input);
+    }
+    if (input.draftId) {
+      const draft = this.drafts.get(input.draftId);
+      if (!draft) return { error: 'Draft not found.' };
+      return this.planDraft(draft, input);
+    }
+    if (input.id) {
+      const found = this.deps.store.findRequest(input.id);
+      if (found) return this.planSaved(found.col, found.req, input);
+      const draft = this.drafts.get(input.id);
+      if (draft) return this.planDraft(draft, input);
+      return { error: 'Request not found.' };
+    }
+    return { error: 'Pass a saved request id or a staged draft id.' };
+  }
+
+  private async planSaved(col: TLCollection, req: TLRequest, input: RunRequestInput): Promise<{ error: string } | {
+    targets: PlannedSend[];
+    secrets: string[];
+    requestId: string;
+  }> {
+    const envResult = await resolveRunEnvironment(col, input.env, {
+      environments: this.deps.store.environments,
+      secretGet: this.deps.secretGet,
+      resolveVars: this.deps.resolveVars
+    });
+    if ('error' in envResult) return envResult;
+    const prepared = prepareSendable(col, req, envResult.vars, input);
+    const secrets = this.planSecrets(envResult.env, envResult.vars, prepared.vars, prepared.request);
+    return {
+      requestId: req.id,
+      secrets,
+      targets: [{
+        caseKey: req.id,
+        request: prepared.request,
+        vars: prepared.vars,
+        col,
+        previewUrl: previewResolvedUrl(prepared.request.url, prepared.vars)
+      }]
+    };
+  }
+
+  private async planDraft(draft: StagedDraft, input: RunRequestInput): Promise<{ error: string } | {
+    targets: PlannedSend[];
+    secrets: string[];
+    draftId: string;
+  }> {
+    const col = this.deps.store.findCollection(draft.collectionId);
+    const envResult = await resolveRunEnvironment(col, input.env, {
+      environments: this.deps.store.environments,
+      secretGet: this.deps.secretGet,
+      resolveVars: this.deps.resolveVars
+    });
+    if ('error' in envResult) return envResult;
+    const inputs = draft.inputs.map(item => {
+      const override = input.variables?.[item.key] ?? input.pathParams?.[item.key];
+      return override === undefined ? item : { ...item, value: override };
+    });
+    const secrets: string[] = [];
+    for (const item of inputs) {
+      if (!item.secret) continue;
+      const value = effectiveInput(item);
+      if (value) secrets.push(value);
+    }
+    const targets: PlannedSend[] = [];
+    for (const working of draft.cases) {
+      const auth = await this.authForRun(working.authRef);
+      collectAuthSecrets(auth.auth, secrets);
+      const materialized = materializeCase(working, inputs, draft.bundleId, true, auth.auth);
+      if (working.existingRequestId) {
+        const saved = this.deps.store.findRequest(working.existingRequestId);
+        if (saved?.req.extracts && !materialized.request.extracts) {
+          materialized.request.extracts = saved.req.extracts.map(item => ({ ...item }));
+        }
+      }
+      const prepared = prepareSendable(col, materialized.request, envResult.vars, input);
+      secrets.push(...this.planSecrets(envResult.env, envResult.vars, prepared.vars, prepared.request));
+      targets.push({
+        caseKey: working.caseKey,
+        request: prepared.request,
+        vars: prepared.vars,
+        col,
+        previewUrl: previewResolvedUrl(prepared.request.url, prepared.vars)
+      });
+    }
+    if (!targets.length) return { error: 'Draft has no requests.' };
+    return { draftId: draft.draftId, secrets, targets };
+  }
+
+  private planSecrets(
+    env: TLEnvironment | undefined,
+    original: Map<string, string>,
+    used: Map<string, string>,
+    req: TLRequest
+  ): string[] {
+    const secrets: string[] = [];
+    for (const key of secretKeysForEnv(env)) {
+      const prior = original.get(key);
+      const value = used.get(key);
+      if (prior) secrets.push(prior);
+      if (value && value !== prior) secrets.push(value);
+    }
+    secrets.push(...headerSecretValues(req));
+    collectAuthSecrets(req.auth || { type: 'none' }, secrets);
+    return secrets;
   }
 
   private emit(): void {

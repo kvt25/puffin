@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Puffin CLI (Pro) — run collections in CI.
+// Puffin CLI.
+// `puffin run` is Pro. `puffin send` is free when the resolved host is
+// localhost, 127.0.0.1, or ::1. Any other host still requires Pro.
 // vscode-free: reuses Store, VarEngine, CollectionRunner, sender, sandbox.
 //
 // Usage:
 //   puffin run --collection <name|id> [--folder <name|id>] [--env <name|id>]
+//   puffin send <request name|id> [--env <name|id>] [--var k=v ...] [--json]
 //     [--data rows.csv|rows.json] [--iterations N] [--delay ms]
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
 //     [--data-file ./puffin-data.json|--data-dir ./puffin-data]
@@ -18,10 +21,14 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Store } from './store';
-import { TLFolder, isFolder } from './models';
+import { TLCollection, TLFolder, TLRequest, genId, isFolder } from './models';
+import { walkRequests } from './agent/adapter';
+import { assertionsForSend, envSecretValues, extractsForSend, headerSecretValues, literalAuthSecrets, shapeAgentResponse } from './agent/agentResult';
+import { scrubSecretValues } from './snippets';
+import { isFreeLocalUrl, prepareSendable, previewResolvedUrl, resolveRunEnvironment } from './agent/runRequest';
 import { SingleFileAdapter, DirectoryAdapter, PersistenceAdapter, DEFAULT_DATA_FILENAME } from './storage';
 import { VarEngine } from './vars';
-import { CookieJar, KeyValueStore, loadTlsSettings } from './sender';
+import { CookieJar, KeyValueStore, loadTlsSettings, sendRequest } from './sender';
 import { CollectionRunner } from './runner';
 import { loadDataRows } from './dataFile';
 import { exitCodeFor, reportToJUnit, reportToJson, reportToSummary } from './runnerReportCli';
@@ -79,10 +86,18 @@ function contractArg(args: string[]): { enabled: boolean; file?: string } {
 
 function printHelp(): void {
   // eslint-disable-next-line no-console
-  console.log(`puffin (Pro) — collection runner for CI
+  console.log(`puffin — REST collections for CI and local sends
 
 Usage:
   puffin run --collection <name|id> [options]
+  puffin send <request name|id> [--env <name|id>] [--var k=v ...] [--json]
+
+send runs one saved HTTP request and does not follow redirects.
+--env and --var apply to that send only and are not saved.
+localhost, 127.0.0.1, and ::1 do not need a license.
+Any other host requires Pro (--license-key or PUFFIN_LICENSE).
+--json prints status, timing, masked headers, a capped body, extracts, and assertions.
+puffin run, --data, --junit, and --contract stay Pro.
 
 Options:
   --collection <name|id>   Collection to run (required)
@@ -103,7 +118,7 @@ Options:
   --data-file <path>       Single-file data path (default ./puffin-data.json, or PUFFIN_DATA)
   --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
-  --json <path>            Write JSON report
+  --json <path>            run: write a JSON report. send: flag, print the masked result to stdout
   --run-history <path>     Record run history (default: <data-dir>/run-history.json)
   --run-history-limit <n>  Results kept per request (default 50)
   --report-flaky           Print flaky and slow requests (does not change the exit code)
@@ -131,13 +146,13 @@ async function checkLicense(licenseKey: string, workerUrl: string): Promise<void
   if (!res.valid) throw new Error(`License check failed: ${res.error || 'invalid key'}`);
 }
 
-async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+async function main(argv: string[]): Promise<number> {
   const cmd = argv[0];
   if (!cmd || cmd === '-h' || cmd === '--help' || cmd === 'help') {
     printHelp();
     return 0;
   }
+  if (cmd === 'send') return sendCommand(argv.slice(1));
   if (cmd !== 'run') {
     // eslint-disable-next-line no-console
     console.error(`Unknown command: ${cmd}\n`);
@@ -368,11 +383,238 @@ function findFolderByName(folder: TLFolder, name: string): TLFolder | undefined 
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-main().then(
-  code => process.exit(code),
-  err => {
-    // eslint-disable-next-line no-console
-    console.error(err?.message || String(err));
-    process.exit(2);
+const SEND_PRO_FLAGS = [
+  '--collection', '--folder', '--data', '--iterations', '--delay', '--junit',
+  '--contract', '--report-flaky', '--no-follow-redirects', '--no-cookies'
+];
+
+async function sendCommand(argv: string[]): Promise<number> {
+  if (argv.includes('-h') || argv.includes('--help')) {
+    printHelp();
+    return 0;
   }
-);
+  for (const flag of SEND_PRO_FLAGS) {
+    if (argv.some(arg => arg === flag || arg.startsWith(`${flag}=`))) {
+      // eslint-disable-next-line no-console
+      console.error(`${flag} belongs to \`puffin run\`, which is a Pro feature. \`puffin send\` does not enable it.`);
+      return 2;
+    }
+  }
+  const requestArgs = sendPositionals(argv);
+  if (requestArgs.length !== 1) {
+    // eslint-disable-next-line no-console
+    console.error(requestArgs.length ? 'puffin send takes one request name or id.\n' : 'Missing <request name|id>\n');
+    printHelp();
+    return 2;
+  }
+  const variables: Record<string, string> = {};
+  for (const raw of sendVarArgs(argv)) {
+    const eq = raw.indexOf('=');
+    if (eq <= 0) {
+      // eslint-disable-next-line no-console
+      console.error(`Invalid --var ${raw}. Use --var key=value.`);
+      return 2;
+    }
+    variables[raw.slice(0, eq)] = raw.slice(eq + 1);
+  }
+  const envSel = argValue(argv, ['--env', '-e']);
+  const timeoutMs = Math.max(1000, Number(argValue(argv, ['--timeout']) || process.env.PUFFIN_TIMEOUT || '30000') || 30000);
+  const json = hasFlag(argv, ['--json']);
+  const licenseKey = argValue(argv, ['--license-key']) || process.env.PUFFIN_LICENSE || '';
+  const workerUrl = argValue(argv, ['--worker-url']) || process.env.PUFFIN_WORKER_URL || '';
+  const dataDir = argValue(argv, ['--data-dir']) || process.env.PUFFIN_DATA_DIR || '';
+  const dataFilePath = argValue(argv, ['--data-file']) || process.env.PUFFIN_DATA || `./${DEFAULT_DATA_FILENAME}`;
+  const runHistoryLimit = clampRunHistoryLimit(argValue(argv, ['--run-history-limit']));
+  const historyFile = resolveRunHistoryPath(dataDir, argValue(argv, ['--run-history']));
+  const runHistory = new RunHistoryStore({ filePath: historyFile, limit: runHistoryLimit, gitignore: true });
+  if (historyFile) await runHistory.load();
+
+  const adapter: PersistenceAdapter = dataDir
+    ? new DirectoryAdapter(() => path.resolve(dataDir))
+    : new SingleFileAdapter(() => path.resolve(dataFilePath));
+  const store = new Store(adapter);
+  await store.load();
+  const located = findCliRequest(store, requestArgs[0]);
+  if ('error' in located) {
+    // eslint-disable-next-line no-console
+    console.error(located.error);
+    return 2;
+  }
+  const secretsFile = process.env.PUFFIN_SECRETS_FILE || '';
+  let secretsMap: Record<string, string> = {};
+  if (secretsFile) {
+    try { secretsMap = JSON.parse(await fs.promises.readFile(secretsFile, 'utf8')); } catch { /* ignore */ }
+  }
+  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id];
+  const engine = new VarEngine(() => store.environments, secretGet, () => store.activeEnvironmentId);
+  const resolved = await resolveRunEnvironment(located.col, envSel, {
+    environments: store.environments,
+    secretGet,
+    resolveVars: (col) => engine.resolve(col?.envIds?.length ? col.envIds : null)
+  });
+  if ('error' in resolved) {
+    // eslint-disable-next-line no-console
+    console.error(resolved.error);
+    return 2;
+  }
+  const prepared = prepareSendable(located.col, located.req, resolved.vars, {
+    variables,
+    pathParams: variables
+  });
+  const resolvedUrl = previewResolvedUrl(prepared.request.url, prepared.vars);
+  if (!isFreeLocalUrl(resolvedUrl)) {
+    let host = resolvedUrl;
+    try { host = new URL(resolvedUrl).hostname; } catch { /* keep the raw url */ }
+    if (!licenseKey) {
+      // eslint-disable-next-line no-console
+      console.error(`Puffin CLI send to non-local hosts is a Pro feature (resolved host: ${host}). Provide --license-key or PUFFIN_LICENSE. localhost, 127.0.0.1, and ::1 do not need a license.`);
+      return 2;
+    }
+    try {
+      await checkLicense(licenseKey, workerUrl);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(err instanceof Error ? err.message : String(err));
+      return 2;
+    }
+  }
+  const sent = await sendRequest(prepared.request, {
+    timeoutMs,
+    followRedirects: false,
+    rememberCookies: false,
+    ignoreProxy: true,
+    cookieJar: new CookieJar(new MemoryKeyValueStore()),
+    varEngine: VarEngine.withStaticMap(prepared.vars),
+    vars: prepared.vars
+  });
+  const secrets = [
+    ...envSecretValues(resolved.env, resolved.vars, prepared.vars),
+    ...headerSecretValues(prepared.request),
+    ...literalAuthSecrets(prepared.request.auth)
+  ];
+  const assertions = assertionsForSend(sent, prepared.request);
+  const extracts = extractsForSend(prepared.request, sent);
+  const shaped = shapeAgentResponse({ sent, assertions, extracts, secrets });
+  const status = !sent.response || sent.error
+    ? 'transport-error'
+    : assertions.some(item => !item.pass) ? 'assertion-failed' : 'passed';
+  const payload = {
+    ok: true as const,
+    requestId: located.req.id,
+    name: located.req.name,
+    status,
+    httpStatus: shaped.httpStatus ?? null,
+    httpStatusText: shaped.httpStatusText ?? null,
+    timing: shaped.timing,
+    durationMs: shaped.durationMs,
+    headers: shaped.headers,
+    body: shaped.body,
+    extracts: shaped.extracts,
+    assertions,
+    url: shaped.url ?? null,
+    error: shaped.error ?? null
+  };
+  let safe = payload as Record<string, unknown>;
+  try {
+    safe = JSON.parse(scrubSecretValues(JSON.stringify(payload), secrets)) as Record<string, unknown>;
+  } catch { /* payload is already masked */ }
+  await store.pushHistory({
+    id: genId(),
+    requestId: located.req.id,
+    requestName: located.req.name,
+    collectionName: located.col.name,
+    method: located.req.method,
+    protocol: located.req.protocol || 'http',
+    url: typeof safe.url === 'string' ? safe.url : sent.request.url,
+    status: sent.response?.status ?? 0,
+    statusText: sent.error ? 'ERROR' : (sent.response?.statusText || ''),
+    ok: !!sent.response && sent.response.status < 400,
+    timeMs: sent.response?.timeMs ?? 0,
+    sizeBytes: sent.response?.sizeBytes ?? 0,
+    at: Date.now(),
+    responsePreview: previewText(safe)
+  });
+  if (runHistory.enabled) {
+    await runHistory.record(located.req.id, {
+      status: sent.response?.status,
+      durationMs: sent.response?.timeMs ?? 0,
+      error: sent.error,
+      tests: assertions
+    });
+  }
+  if (json) {
+    // eslint-disable-next-line no-console
+    console.log(JSON.stringify(safe));
+  } else {
+    // eslint-disable-next-line no-console
+    console.log(`${located.req.method} ${safe.url || ''}\n${safe.httpStatus ?? status} ${shaped.durationMs ?? 0}ms`);
+  }
+  return status === 'passed' ? 0 : 1;
+}
+
+
+function previewText(payload: Record<string, unknown>): string | undefined {
+  const body = payload.body as { text?: string } | undefined;
+  return body?.text ? body.text.slice(0, 2000) : undefined;
+}
+
+function sendPositionals(args: string[]): string[] {
+  const skipValue = new Set([
+    '--env', '-e', '--var', '--data-file', '--data-dir', '--timeout',
+    '--license-key', '--worker-url', '--run-history', '--run-history-limit'
+  ]);
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--json' || arg.startsWith('--var=')) continue;
+    if (skipValue.has(arg)) { i += 1; continue; }
+    if (arg.startsWith('--')) continue;
+    out.push(arg);
+  }
+  return out;
+}
+
+function sendVarArgs(args: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--var' && args[i + 1]) out.push(args[++i]);
+    else if (args[i].startsWith('--var=')) out.push(args[i].slice('--var='.length));
+  }
+  return out;
+}
+
+function findCliRequest(store: Store, sel: string): { req: TLRequest; col: TLCollection } | { error: string } {
+  const hits: { req: TLRequest; col: TLCollection }[] = [];
+  for (const col of store.collections) {
+    walkRequests(col, req => {
+      if (req.id === sel || req.name === sel) hits.push({ req, col });
+    });
+  }
+  if (hits.length === 1) return hits[0];
+  if (!hits.length) return { error: `Request not found: ${sel}` };
+  const byId = hits.filter(hit => hit.req.id === sel);
+  if (byId.length === 1) return byId[0];
+  return { error: `Request name matches ${hits.length} requests. Pass the request id.` };
+}
+
+class MemoryKeyValueStore implements KeyValueStore {
+  private readonly values = new Map<string, string>();
+  async get(key: string): Promise<string | undefined> { return this.values.get(key); }
+  async store(key: string, value: string): Promise<void> { this.values.set(key, value); }
+}
+
+export async function runCli(argv: string[]): Promise<number> {
+  try {
+    return await main(argv);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(err instanceof Error ? err.message : String(err));
+    return 2;
+  }
+}
+
+if (require.main === module) {
+  void runCli(process.argv.slice(2)).then(code => {
+    process.exit(code);
+  });
+}
