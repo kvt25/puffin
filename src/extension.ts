@@ -19,6 +19,8 @@ import { EXAMPLE_BODY_CAP, EXAMPLE_MAX_COUNT, SavedExample } from './models';
 import { RequestPanelManager } from './requestPanel';
 import { EnvironmentPanelManager } from './envPanel';
 import { showRunnerReport } from './runnerReport';
+import { RunHistoryStore, RUN_HISTORY_FILENAME, clampRunHistoryLimit } from './runHistory';
+import { healthBadgeHtml, historySectionHtml } from './runHistoryView';
 import { generateCode, GeneratedCode } from './codegen';
 import { runScripts } from './sandbox';
 import { SidebarViewProvider } from './sidebarView';
@@ -124,8 +126,10 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     if (store.filePath !== beforePath) {
       await store.load();
     }
+    await reloadRunHistory();
     sidebar.refresh();
     void panels.broadcastLicense(licenseState);
+    void panels.broadcastRunHistory();
     return licenseState;
   }
 
@@ -135,11 +139,22 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     () => store.activeEnvironmentId
   );
 
+  const runHistory = new RunHistoryStore({ gitignore: true });
+  await reloadRunHistory();
+
   const panels = new RequestPanelManager(ctx);
   panels.setLicenseGetter(getLicenseState);
+  panels.setRunHistoryRenderer(id => historySectionHtml(runHistory.entries(id)));
   const envPanels = new EnvironmentPanelManager(ctx);
 
-  const sidebar = new SidebarViewProvider(ctx, store, getLicenseState);
+  const sidebar = new SidebarViewProvider(ctx, store, getLicenseState, () => {
+    const badges: Record<string, string> = {};
+    for (const [id, health] of Object.entries(runHistory.flaggedIds())) {
+      const html = healthBadgeHtml(health);
+      if (html) badges[id] = html;
+    }
+    return badges;
+  });
   ctx.subscriptions.push(
     vscode.window.registerWebviewViewProvider(SidebarViewProvider.viewType, sidebar, {
       webviewOptions: { retainContextWhenHidden: true }
@@ -537,6 +552,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     timeline: { label: string; ms: number }[];
     tests?: { name: string; pass: boolean; error?: string }[];
     scriptLogs?: string[];
+    contract?: { matched?: boolean; error?: string; findings?: unknown[] };
   }
 
   function draftOf(req: TLRequest, vars: Map<string, string>, engine: VarEngine) {
@@ -568,7 +584,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   }
 
-  async function pushHistory(req: TLRequest, result: SendResultLike, col?: TLCollection): Promise<void> {
+  async function pushHistory(req: TLRequest, result: SendResultLike, col?: TLCollection, trackRun = true): Promise<void> {
     const entry: HistoryEntry = {
       id: genId(),
       requestId: req.id,
@@ -587,6 +603,27 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       responsePreview: result.response?.bodyText?.slice(0, 2000)
     };
     await store.pushHistory(entry);
+    if (!trackRun) return;
+    try {
+      await runHistory.record(req.id, {
+        status: result.response?.status,
+        durationMs: result.response?.timeMs ?? 0,
+        error: result.error,
+        tests: result.tests,
+        contract: result.contract
+      });
+      sidebar.refresh();
+      await panels.postRunHistory(req.id);
+    } catch { /* run history is best-effort */ }
+  }
+
+  async function reloadRunHistory(): Promise<void> {
+    runHistory.configure({
+      filePath: resolveRunHistoryPath(ctx, getLicenseState),
+      limit: readRunHistoryLimit(),
+      gitignore: true
+    });
+    try { await runHistory.load(); } catch { /* keep the store empty if the file cannot be read */ }
   }
 
   async function pickCollection(prompt: string): Promise<TLCollection | undefined> {
@@ -968,17 +1005,37 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
             }
           );
           for (const item of report.items) {
-            await pushHistoryById(item.requestId, item.result, col);
+            await pushHistoryById(item.requestId, item.result, col, false);
           }
-          showRunnerReport(report, (ids, items) => {
-            void executeRun(col, folder, {
-              iterations: 1,
-              delayMs: 0,
-              onlyIds: items?.length ? undefined : ids,
-              onlyItems: items?.length ? items : undefined,
-              label
-            });
-          });
+          try {
+            await runHistory.recordAll(report.items.map(item => ({
+              requestId: item.requestId,
+              observation: {
+                status: item.result.response?.status,
+                durationMs: item.result.response?.timeMs ?? item.durationMs,
+                error: item.result.error,
+                tests: item.tests,
+                contract: item.result.contract
+              }
+            })));
+          } catch { /* run history is best-effort */ }
+          sidebar.refresh();
+          for (const id of [...new Set(report.items.map(item => item.requestId))]) {
+            await panels.postRunHistory(id);
+          }
+          showRunnerReport(
+            report,
+            (ids, items) => {
+              void executeRun(col, folder, {
+                iterations: 1,
+                delayMs: 0,
+                onlyIds: items?.length ? undefined : ids,
+                onlyItems: items?.length ? items : undefined,
+                label
+              });
+            },
+            runHistory.flagsFor(report.items.map(item => item.requestId))
+          );
           if (report.failed > 0 || report.errors > 0) {
             vscode.window.showWarningMessage(`Runner finished with failures (${report.failed} failed assertions, ${report.errors} errors).`);
           } else {
@@ -991,9 +1048,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     );
   }
 
-  async function pushHistoryById(requestId: string, result: SendResultLike, col: TLCollection): Promise<void> {
+  async function pushHistoryById(requestId: string, result: SendResultLike, col: TLCollection, trackRun = true): Promise<void> {
     const found = store.findRequest(requestId);
-    if (found) await pushHistory(found.req, result, col);
+    if (found) await pushHistory(found.req, result, col, trackRun);
   }
 
   // ---------------- environments ----------------
@@ -1523,6 +1580,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     await store.clearHistory();
   }));
 
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.clearRunHistory', async () => {
+    await runHistory.clear();
+    sidebar.refresh();
+    await panels.broadcastRunHistory();
+    vscode.window.showInformationMessage('Run history cleared.');
+  }));
+
   // ---------------- license commands ----------------
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.activateLicense', async () => {
     const key = await vscode.window.showInputBox({
@@ -1580,10 +1644,18 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     if (e.affectsConfiguration('puffin.licenseKey') || e.affectsConfiguration('puffin.licenseWorkerUrl')) {
       void refreshLicenseState();
     }
-    if (e.affectsConfiguration('puffin.dataFilePath') || e.affectsConfiguration('puffin.storageMode')) {
+    if (
+      e.affectsConfiguration('puffin.dataFilePath')
+      || e.affectsConfiguration('puffin.storageMode')
+      || e.affectsConfiguration('puffin.runHistoryLimit')
+    ) {
       void (async () => {
-        await store.load();
+        if (e.affectsConfiguration('puffin.dataFilePath') || e.affectsConfiguration('puffin.storageMode')) {
+          await store.load();
+        }
+        await reloadRunHistory();
         sidebar.refresh();
+        void panels.broadcastRunHistory();
       })();
     }
   }));
@@ -1608,7 +1680,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       await store.load();
       sidebar.refresh();
       vscode.window.showInformationMessage(
-        `Migrated ${counts.collections} collection(s) to ${dir} (history.json is git-ignored).`
+        `Migrated ${counts.collections} collection(s) to ${dir} (history.json and run-history.json are git-ignored).`
       );
     } catch (e: any) {
       vscode.window.showErrorMessage(`Migration failed: ${e.message}`);
@@ -1628,6 +1700,23 @@ function resolveCustomPath(custom: string): string {
     p = path.join(roots?.[0]?.uri.fsPath || process.cwd(), p);
   }
   return p;
+}
+
+function readRunHistoryLimit(): number {
+  return clampRunHistoryLimit(vscode.workspace.getConfiguration('puffin').get('runHistoryLimit'));
+}
+
+function resolveRunHistoryPath(ctx: vscode.ExtensionContext, getLicense: () => LicenseState): string {
+  const cfg = vscode.workspace.getConfiguration('puffin');
+  const custom = (cfg.get<string>('dataFilePath') || '').trim();
+  const modeSetting = (cfg.get<string>('storageMode') || 'auto') as StorageModeSetting;
+  if (custom) {
+    const resolved = resolveCustomPath(custom);
+    if (detectStorageMode(resolved, modeSetting) === 'directory' && isProState(getLicense())) {
+      return path.join(resolved, RUN_HISTORY_FILENAME);
+    }
+  }
+  return path.join(path.dirname(defaultSingleFilePath(ctx)), RUN_HISTORY_FILENAME);
 }
 
 function defaultSingleFilePath(ctx: vscode.ExtensionContext): string {

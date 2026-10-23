@@ -1,12 +1,17 @@
 // Runner report markup. vscode-free so tests and a plain browser can render it.
 import { RunnerItemResult, RunnerRunReport, dataIterations, failedRerunPlan, itemFailed } from './runner';
 import { UI_CSS } from './uiTheme';
+import { RUN_HISTORY_CSS, healthBadgeHtml } from './runHistoryView';
 
-export function renderRunnerReportHtml(report: RunnerRunReport): string {
+export function renderRunnerReportHtml(
+  report: RunnerRunReport,
+  health?: Record<string, { flaky: boolean; slow: boolean }>
+): string {
   const plan = failedRerunPlan(report);
   const iterations = dataIterations(report);
   const rerunCount = plan.items?.length || plan.requestIds.length;
   const totalTests = report.passed + report.failed;
+  const counts = healthCounts(report, health);
   const payload = JSON.stringify({ ids: plan.requestIds, items: plan.items }).replace(/</g, '\\u003c');
 
   return /* html */ `<!DOCTYPE html>
@@ -14,6 +19,7 @@ export function renderRunnerReportHtml(report: RunnerRunReport): string {
 <head><meta charset="UTF-8">
 <style>
 ${UI_CSS}
+${RUN_HISTORY_CSS}
   body {
     padding: 22px 24px;
     background: var(--vscode-editor-background, #1e1e1e);
@@ -55,10 +61,11 @@ ${UI_CSS}
   </div>
   <div>${report.errors ? `<span class="err">${report.errors} request error(s)</span>` : 'no request errors'}</div>
   <div>total ${(report.totalMs / 1000).toFixed(2)}s</div>
+  <div>${counts.flaky} flaky · ${counts.slow} slow</div>
   <div style="flex:1"></div>
   ${rerunCount ? `<div><button id="rerun-failed" type="button">Re-run failed (${rerunCount})</button></div>` : ''}
 </div>
-${iterations ? iterationTable(iterations) : requestTable(report)}
+${iterations ? iterationTable(iterations, health) : requestTable(report, health)}
 <script>
   var api = null;
   try { api = acquireVsCodeApi(); } catch (err) { api = null; }
@@ -86,7 +93,10 @@ ${iterations ? iterationTable(iterations) : requestTable(report)}
 </html>`;
 }
 
-function iterationTable(groups: { iteration: number; items: RunnerItemResult[] }[]): string {
+function iterationTable(
+  groups: { iteration: number; items: RunnerItemResult[] }[],
+  health?: Record<string, { flaky: boolean; slow: boolean }>
+): string {
   const rows = groups.map(group => {
     const bad = group.items.some(itemFailed);
     const status = group.items.map(statusToken).join(' · ');
@@ -99,18 +109,22 @@ function iterationTable(groups: { iteration: number; items: RunnerItemResult[] }
       <td>${escapeHtml(status)}</td>
       <td>${time} ms</td>
       <td>${findings.length ? findings.map(text => `<span class="fail">✘ ${escapeHtml(text)}</span>`).join('<br>') : '—'}</td>
+      <td>${groupHealthHtml(group.items, health)}</td>
     </tr>
     <tr class="iter-detail" id="${detailId}" hidden>
-      <td colspan="5">${iterationDetail(group.items)}</td>
+      <td colspan="6">${iterationDetail(group.items, health)}</td>
     </tr>`;
   }).join('');
   return `<table id="iterations">
-  <thead><tr><th>#</th><th>Result</th><th>Status</th><th>Time</th><th>Failed assertions</th></tr></thead>
+  <thead><tr><th>#</th><th>Result</th><th>Status</th><th>Time</th><th>Failed assertions</th><th>Health</th></tr></thead>
   <tbody>${rows}</tbody>
 </table>`;
 }
 
-function iterationDetail(items: RunnerItemResult[]): string {
+function iterationDetail(
+  items: RunnerItemResult[],
+  health?: Record<string, { flaky: boolean; slow: boolean }>
+): string {
   const row = items.find(item => item.dataRow)?.dataRow;
   const rowLine = row
     ? `<div class="muted">row ${escapeHtml(Object.entries(row).map(([key, value]) => `${key}=${value}`).join(', '))}</div>`
@@ -126,7 +140,7 @@ function iterationDetail(items: RunnerItemResult[]): string {
       .join('\n');
     const body = item.result.error ? '' : (response?.bodyText || '');
     return `<div class="req-block">
-      <h3>${escapeHtml(item.name)}</h3>
+      <h3>${escapeHtml(item.name)} ${healthBadgeHtml(health?.[item.requestId])}</h3>
       <div>${escapeHtml(item.result.request.method)} ${escapeHtml(item.result.request.url)}</div>
       <div class="${item.result.error ? 'err' : ''}">${status} · ${item.durationMs} ms${response ? ` · ${fmtBytes(response.sizeBytes)}` : ''}</div>
       ${findings.length ? `<div>${findings.map(text => `<span class="fail">✘ ${escapeHtml(text)}</span>`).join('<br>')}</div>` : '<div class="muted">no failed assertions</div>'}
@@ -137,7 +151,10 @@ function iterationDetail(items: RunnerItemResult[]): string {
   return `${rowLine}${blocks}`;
 }
 
-function requestTable(report: RunnerRunReport): string {
+function requestTable(
+  report: RunnerRunReport,
+  health?: Record<string, { flaky: boolean; slow: boolean }>
+): string {
   const body = report.items.map((it, i) => {
     const r = it.result.response;
     const status = it.result.error
@@ -155,6 +172,7 @@ function requestTable(report: RunnerRunReport): string {
       <td>${it.durationMs} ms</td>
       <td>${r ? fmtBytes(r.sizeBytes) : '—'}</td>
       <td>${tline}${it.tests && it.tests.some(t => !t.pass) ? '<br>' + it.tests.filter(t => !t.pass).map(t => `<span class="fail">✘ ${escapeHtml(t.error ? `${t.name} — ${t.error}` : t.name)}</span>`).join('<br>') : ''}</td>
+      <td>${healthBadgeHtml(health?.[it.requestId]) || '—'}</td>
       <td><details><summary>detail</summary>
         <pre>[logs]\n${escapeHtml(logs)}</pre>
         <pre>[body]\n${escapeHtml(responseBody || '(none)')}</pre>
@@ -162,9 +180,40 @@ function requestTable(report: RunnerRunReport): string {
     </tr>`;
   }).join('');
   return `<table>
-  <thead><tr><th>#</th><th>Request</th><th>Status</th><th>Time</th><th>Size</th><th>Assertions</th><th></th></tr></thead>
+  <thead><tr><th>#</th><th>Request</th><th>Status</th><th>Time</th><th>Size</th><th>Assertions</th><th>Health</th><th></th></tr></thead>
   <tbody>${body}</tbody>
 </table>`;
+}
+
+function healthCounts(
+  report: RunnerRunReport,
+  health?: Record<string, { flaky: boolean; slow: boolean }>
+): { flaky: number; slow: number } {
+  const seen = new Set<string>();
+  let flaky = 0;
+  let slow = 0;
+  for (const item of report.items) {
+    if (seen.has(item.requestId)) continue;
+    seen.add(item.requestId);
+    if (health?.[item.requestId]?.flaky) flaky++;
+    if (health?.[item.requestId]?.slow) slow++;
+  }
+  return { flaky, slow };
+}
+
+function groupHealthHtml(
+  items: RunnerItemResult[],
+  health?: Record<string, { flaky: boolean; slow: boolean }>
+): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const item of items) {
+    if (seen.has(item.requestId)) continue;
+    seen.add(item.requestId);
+    const badge = healthBadgeHtml(health?.[item.requestId]);
+    if (badge) parts.push(badge);
+  }
+  return parts.join(' ') || '—';
 }
 
 function statusToken(item: RunnerItemResult): string {

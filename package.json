@@ -232,6 +232,11 @@
         "category": "Puffin"
       },
       {
+        "command": "puffin.clearRunHistory",
+        "title": "Clear Run History",
+        "category": "Puffin"
+      },
+      {
         "command": "puffin.refresh",
         "title": "Refresh",
         "category": "Puffin",
@@ -516,6 +521,11 @@
           "group": "3_history@1"
         },
         {
+          "command": "puffin.clearRunHistory",
+          "when": "view == puffin.sidebar",
+          "group": "3_history@2"
+        },
+        {
           "command": "puffin.activateLicense",
           "when": "view == puffin.sidebar && !puffin.isPro",
           "group": "navigation@99"
@@ -596,6 +606,13 @@
           "type": "string",
           "default": "",
           "description": "Custom location of puffin-data.json (defaults to workspace storage). Leave empty unless you want collections synced in a repo folder."
+        },
+        "puffin.runHistoryLimit": {
+          "type": "number",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 500,
+          "description": "How many recent run results to keep per request. Stored outside puffin-data.json (workspace storage, or run-history.json in a Git-native data folder). Response bodies and secret values are not saved."
         },
         "puffin.responseLayout": {
           "type": "string",

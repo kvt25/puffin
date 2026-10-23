@@ -4,12 +4,13 @@ import { isFolder, Node, genId } from './models';
 import { timeAgo } from './trees';
 import { LicenseState } from './license';
 import { UI_CSS } from './uiTheme';
+import { RUN_HISTORY_CSS } from './runHistoryView';
 
 export type SidebarTab = 'activity' | 'collections' | 'env';
 
 type SidebarNode =
   | { kind: 'folder'; id: string; name: string; children: SidebarNode[] }
-  | { kind: 'request'; id: string; name: string; method: string; url: string; protocol?: string };
+  | { kind: 'request'; id: string; name: string; method: string; url: string; protocol?: string; badges?: string };
 
 interface SidebarSnapshot {
   tab: SidebarTab;
@@ -67,11 +68,14 @@ function parseFromWebview(m: unknown): FromWebview | undefined {
   return undefined;
 }
 
-function toSidebarNode(n: Node): SidebarNode {
+function toSidebarNode(n: Node, badges: Record<string, string>): SidebarNode {
   if (isFolder(n)) {
-    return { kind: 'folder', id: n.id, name: n.name, children: n.children.map(toSidebarNode) };
+    return { kind: 'folder', id: n.id, name: n.name, children: n.children.map(child => toSidebarNode(child, badges)) };
   }
-  return { kind: 'request', id: n.id, name: n.name, method: n.method, url: n.url, protocol: n.protocol || 'http' };
+  return {
+    kind: 'request', id: n.id, name: n.name, method: n.method, url: n.url,
+    protocol: n.protocol || 'http', badges: badges[n.id] || ''
+  };
 }
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
@@ -84,7 +88,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly ctx: vscode.ExtensionContext,
     private readonly store: Store,
-    private readonly getLicense?: () => LicenseState
+    private readonly getLicense?: () => LicenseState,
+    private readonly runHealthBadges: () => Record<string, string> = () => ({})
   ) {
     store.onDidChange(() => this.refresh());
   }
@@ -158,13 +163,14 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     const saved = this.ctx.workspaceState.get<unknown>('puffin.sidebarTab');
     const tab: SidebarTab = isSidebarTab(saved) ? saved : 'collections';
     const lic: LicenseState = this.getLicense?.() || { tier: 'free', cachedAt: 0, lastCheck: 0 };
+    const badges = this.runHealthBadges();
     return {
       tab,
       license: { tier: lic.tier, daysLeft: lic.daysLeft, email: lic.email },
       collections: this.store.collections.map(c => ({
         id: c.id,
         name: c.name,
-        children: c.root.children.map(toSidebarNode)
+        children: c.root.children.map(node => toSidebarNode(node, badges))
       })),
       environments: this.store.environments.map(e => ({
         id: e.id,
@@ -209,6 +215,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
 ${UI_CSS}
+${RUN_HISTORY_CSS}
   :root { --tl-bg: var(--vscode-sideBar-background); --tl-fg: var(--vscode-foreground, var(--vscode-editor-foreground)); }
   html, body { height: 100%; overflow: hidden; }
   body { display: flex; flex-direction: column; }
@@ -432,6 +439,7 @@ ${UI_CSS}
     return '<div class="row" data-kind="request" data-id="' + esc(n.id) + '" draggable="true" style="padding-left:' + pad + 'px">'
       + badge
       + '<span class="name" title="' + esc(n.url) + '">' + esc(n.name) + '</span>'
+      + (n.badges || '')
       + '<button class="play" data-act="send" title="Send" draggable="false">▶</button></div>';
   }
 
@@ -617,7 +625,10 @@ ${UI_CSS}
     e.stopPropagation();
     hideMenus();
     const items = state.tab === 'activity'
-      ? [{ label: 'Clear History', command: 'puffin.clearHistory' }]
+      ? [
+          { label: 'Clear History', command: 'puffin.clearHistory' },
+          { label: 'Clear Run History', command: 'puffin.clearRunHistory' }
+        ]
       : state.tab === 'env'
         ? [{ label: 'New Environment', command: 'puffin.newEnvironment' }]
         : [

@@ -4,7 +4,8 @@ import { renderRunnerReportHtml } from './runnerReportHtml';
 
 export function showRunnerReport(
   report: RunnerRunReport,
-  onRerunFailed?: (ids: string[], items?: RerunItem[]) => void
+  onRerunFailed?: (ids: string[], items?: RerunItem[]) => void,
+  health?: Record<string, { flaky: boolean; slow: boolean }>
 ): void {
   const panel = vscode.window.createWebviewPanel(
     'puffin.runnerReport',
@@ -24,5 +25,5 @@ export function showRunnerReport(
       : undefined;
     onRerunFailed?.(message.ids.map(String), items);
   });
-  panel.webview.html = renderRunnerReportHtml(report);
+  panel.webview.html = renderRunnerReportHtml(report, health);
 }

@@ -52,7 +52,7 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Drag collections in the sidebar to reorder them
 - Inline send (▶) on any request, open-in-editor, rename, duplicate, move between collections/folders
 - Free: single human-readable `puffin-data.json` (workspace storage by default; point `puffin.dataFilePath` at a `.json` file to version it)
-- Pro: point `puffin.dataFilePath` at a **folder** for Git-native layout (`manifest.json`, `environments.json`, `collections/{id}.json`; `history.json` is git-ignored)
+- Pro: point `puffin.dataFilePath` at a **folder** for Git-native layout (`manifest.json`, `environments.json`, `collections/{id}.json`; `history.json` and `run-history.json` are git-ignored)
 
 ### Request builder
 - Protocols: HTTP (Free) · **WebSocket / SSE / gRPC (Pro)** — switcher next to the method dropdown
@@ -91,8 +91,9 @@ The only calls Puffin makes off the machine are license validation, when you act
 ### Collection Runner
 - Run a request, folder, or collection, with N iterations and inter-request delay
 - Progress with cancellation; variables set by scripts, and values copied by extracts, persist across requests in a run and are saved to the environment or the collection
-- HTML report: per-request status/time/size, assertion results, script logs, response bodies, and **Re-run failed**
-- Pro: **data-driven runs** — pick a CSV (header row) or JSON array. Each row is one iteration. Its columns win over environment and collection variables for that iteration only and are not saved. Extracts and scripts still chain to later requests in the same iteration. The report is a table of iterations; click a row for that iteration's request and response. Re-run failed sends the failed rows again
+- HTML report: per-request status/time/size, assertion results, script logs, response bodies, **Flaky** / **Slow** badges, and **Re-run failed**. A data-driven run is an iteration table; click a row for that iteration's request and response. Re-run failed sends the failed rows again
+- **Run history** (sends, folder runs, collection runs, and `puffin run`) keeps the last 50 results per request outside `puffin-data.json`. Each data-file row is one entry. The History tab draws a duration sparkline and pass/fail dots. A request is **Flaky** after two or more pass/fail flips in the last 10 runs, and **Slow** when the latest duration is above twice its recent median and above 200ms. `Puffin: Clear Run History` deletes that file. `puffin.runHistoryLimit` changes the cap (1–500)
+- Pro: **data-driven runs** — pick a CSV (header row) or JSON array. Each row is one iteration. Its columns win over environment and collection variables for that iteration only and are not saved. Extracts and scripts still chain to later requests in the same iteration
 
 ### Agent drafts
 Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). `Puffin: Draft requests from changes` (and `puffin_draftFromChanges`) does the same from a git diff: it finds added or changed Spring, Express, and FastAPI routes, matches them to saved requests, and stages drafts. It does not call an AI provider. Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
@@ -104,14 +105,17 @@ Language-model tools in the editor can read Puffin capabilities and local contex
 yarn cli run --collection "My API" --env staging --junit report.xml \
   --license-key "$PUFFIN_LICENSE"
 
-# Data-driven run against the default collection file
+# Data-driven run. --report-flaky prints after the iteration summary and does not change the exit code.
 puffin run --collection "My API" --data rows.csv --data-file ./puffin-data.json \
+  --run-history ./run-history.json --report-flaky \
   --junit junit.xml --json report.json
 
-# Git-native multi-file storage
+# Git-native multi-file storage. Run history is written to run-history.json (git-ignored).
 puffin run --collection "My API" --data-dir ./puffin-data \
-  --junit junit.xml --json report.json
+  --junit junit.xml --json report.json --report-flaky
 ```
+
+`--report-flaky` prints flaky and slow requests after the summary, including after a `--data` run. It does not change the exit code. Each data row is recorded as its own result. Pass `--run-history <file>` (or `PUFFIN_RUN_HISTORY`) when you are not using `--data-dir`. Single-file runs do not record history unless that path is set, so `puffin-data.json` stays free of results, bodies, and secrets. Row values are not written into run history.
 
 GitHub Action example:
 
@@ -135,6 +139,7 @@ Exit code is 1 when any assertion fails, any request errors, any `--data` iterat
 
 ### History
 - Every send recorded (last 500): method, URL, status, time — click to reopen, ▶ to send again
+- Run history is separate from that activity list. It is the per-request ring used for Flaky and Slow, and it never stores response bodies or secret values
 
 ### Extras
 - **Inherited auth, headers, and variables** on a collection or folder (Edit Inheritance). Nearest parent wins; the request and the active environment win over that
