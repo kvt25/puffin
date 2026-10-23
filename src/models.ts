@@ -109,6 +109,17 @@ export interface SavedExample {
   createdAt: number;
 }
 
+/**
+ * Known-good response for the editor Diff view and `puffin run --snapshot`.
+ * `headers` holds only the names selected for comparison. Body is capped.
+ */
+export interface ResponseSnapshot {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  pinnedAt: number;
+}
+
 export const EXAMPLE_BODY_CAP = 64_000;
 export const EXAMPLE_MAX_COUNT = 8;
 
@@ -131,6 +142,15 @@ export interface TLRequest {
   extracts?: ResponseExtract[];
   /** Named responses pinned from the editor. */
   examples?: SavedExample[];
+  /** Known-good response compared by the Diff view and `puffin run --snapshot`. */
+  snapshot?: ResponseSnapshot;
+  /** JSONPath globs skipped on body compare. `$.data[*].id` skips that field at every index. */
+  snapshotIgnore?: string[];
+  /**
+   * Header names included in the compare, lowercase.
+   * An empty list compares no headers. Omitted uses the names stored on the snapshot, or `content-type`.
+   */
+  snapshotHeaders?: string[];
   /** Skip TLS verification for this request (cURL -k / --insecure). */
   insecure?: boolean;
   /** Transport protocol. Undefined = 'http' (backward compatible). Non-HTTP is Pro. */

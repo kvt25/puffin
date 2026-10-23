@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { normalizeExtracts } from './extract';
-import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, genId, now } from './models';
+import { TLRequest, HttpMethod, HTTP_METHODS, AuthConfig, BodyMode, ResponseSnapshot, genId, now } from './models';
+import { diffSnapshot, normalizeHeaderNames, normalizeIgnoreList, renderSnapshotDiff, sanitizeSnapshot } from './snapshot';
 import { LicenseState } from './license';
 import { SNIPPET_LANGUAGES } from './snippets';
 import { UI_CSS } from './uiTheme';
@@ -17,6 +18,13 @@ export interface RequestPanelCallbacks {
   resolvePreviewVars(text: string): Promise<string>;
   onSaveExample?(requestId: string, name: string, payload: { status: number; statusText: string; headers: Record<string, string>; body: string }): Promise<any[] | undefined>;
   onDiffExample?(requestId: string, exampleId: string, current: string): Promise<void>;
+  onPinSnapshot?(requestId: string, payload: {
+    status: number;
+    headers: Record<string, string>;
+    body: string;
+    ignore: string[];
+    headerNames: string[];
+  }): Promise<{ snapshot: ResponseSnapshot; snapshotIgnore: string[]; snapshotHeaders: string[] } | undefined>;
 }
 
 interface PanelSet { panel: vscode.WebviewPanel; req: TLRequest; callbacks: RequestPanelCallbacks; ready: boolean; pending: any[]; }
@@ -144,6 +152,24 @@ export class RequestPanelManager {
           if (cur.callbacks.onDiffExample) {
             await cur.callbacks.onDiffExample(cur.req.id, String(m.exampleId || ''), String(m.current || ''));
           }
+          break;
+        }
+        case 'pin-snapshot': {
+          if (!cur.callbacks.onPinSnapshot) break;
+          const headerNames = normalizeHeaderNames(m.headerNames);
+          const ignore = normalizeIgnoreList(m.ignore);
+          const saved = await cur.callbacks.onPinSnapshot(cur.req.id, {
+            status: Number(m.status) || 0,
+            headers: m.headers && typeof m.headers === 'object' ? m.headers : {},
+            body: String(m.body || ''),
+            ignore,
+            headerNames
+          });
+          if (!saved) break;
+          cur.req.snapshot = saved.snapshot;
+          cur.req.snapshotIgnore = saved.snapshotIgnore.length ? saved.snapshotIgnore : undefined;
+          cur.req.snapshotHeaders = saved.snapshotHeaders;
+          await panel.webview.postMessage({ type: 'snapshot', ...saved });
           break;
         }
         case 'pick-file': {
@@ -642,6 +668,19 @@ ${RUN_HISTORY_CSS}
   .drift-path { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
   .drift-kind { color: var(--vscode-testing-iconFailed, #f85149); font-weight: 550; }
   .drift-exp { opacity: .72; font-size: 12px; }
+  .snapshot-view { display:flex; flex-direction:column; gap:8px; overflow:auto; flex:1; min-height:0; padding:2px 0 8px; }
+  .snapshot-label { display:flex; flex-direction:column; gap:4px; font-size:12px; opacity:.8; }
+  #snapshot-headers { font-size:12px; }
+  #snapshot-ignore { min-height:4.5rem; resize:vertical; font-family:var(--vscode-editor-font-family,monospace); font-size:12px; }
+  .snap-row { font-size:12.5px; padding:4px 0; border-top:1px solid var(--tl-border); }
+  .snap-path { font-family:var(--vscode-editor-font-family,monospace); font-size:12px; }
+  .snap-kind { font-weight:550; margin-left:6px; }
+  .snap-kind-added { color: var(--vscode-testing-iconPassed, #73c991); }
+  .snap-kind-removed { color: var(--vscode-testing-iconFailed, #f14c4c); }
+  .snap-kind-changed { color: var(--vscode-editorWarning-foreground, #cca700); }
+  .snap-exp { opacity:.72; font-size:12px; }
+  .snap-ok { color: var(--vscode-testing-iconPassed, #73c991); font-weight:550; }
+  .snap-empty { opacity:.62; font-size:12.5px; }
   .pass::before { content:'✓ '; color: var(--vscode-testing-iconPassed, #3fb950); }
   .fail::before { content:'✕ '; color: var(--vscode-testing-iconFailed, #f85149); }
   .resp-pane { position: relative; }
@@ -1003,6 +1042,7 @@ ${RUN_HISTORY_CSS}
         <button type="button" class="subtab" data-rv="headers">Headers (<span id="hdr-count">0</span>)</button>
         <button type="button" class="subtab" data-rv="timeline">Timeline</button>
         <button type="button" class="subtab" data-rv="request" title="Raw log of the request that was sent">Request</button>
+        <button type="button" class="subtab" data-rv="diff" title="Compare with the pinned snapshot">Diff<span id="diff-count"></span></button>
       </div>
       <div class="resp-actions">
         <div class="resp-find" role="search">
@@ -1012,6 +1052,7 @@ ${RUN_HISTORY_CSS}
           <button type="button" class="ghost find-nav" id="resp-find-prev" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.4 7.6 6 4l3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button type="button" class="ghost find-nav" id="resp-find-next" title="Next match (Enter)" aria-label="Next match" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.4 4.4 6 8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
+        <button type="button" class="ghost" id="pin-snapshot" title="Pin this response as the snapshot for later diffs" disabled>Pin snapshot</button>
         <button type="button" class="ghost" id="save-example" title="Pin this response on the request">Save example</button>
         <select id="example-pick" title="Saved example"></select>
         <button type="button" class="ghost" id="diff-example" title="Diff the response with a saved example">Diff</button>
@@ -1021,6 +1062,15 @@ ${RUN_HISTORY_CSS}
     <div id="extract-block" class="extract-block hidden">
       <div class="extract-head">Extracts</div>
       <div id="extract-list" class="extract-list"></div>
+    </div>
+    <div class="snapshot-view hidden" id="rv-diff">
+      <label class="snapshot-label">Headers to compare
+        <input type="text" id="snapshot-headers" spellcheck="false" autocomplete="off" placeholder="content-type" title="Comma-separated header names. Only these are compared.">
+      </label>
+      <label class="snapshot-label">Ignore paths
+        <textarea id="snapshot-ignore" spellcheck="false" placeholder="$.timestamp" title="One JSON path per line. $.data[*].id ignores that field at every index. * matches one segment."></textarea>
+      </label>
+      <div id="snapshot-result"></div>
     </div>
     <pre class="body-view" id="rv-body"></pre>
     <pre class="body-view hidden" id="rv-raw"></pre>
@@ -1037,6 +1087,8 @@ ${RUN_HISTORY_CSS}
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const renderDriftSection = ${renderDriftSection.toString()};
+  const diffSnapshot = ${diffSnapshot.toString()};
+  const renderSnapshotDiff = ${renderSnapshotDiff.toString()};
   const $ = (id) => document.getElementById(id);
   let currentRequest = null;
   let lastResponse = null;
@@ -1244,6 +1296,9 @@ ${RUN_HISTORY_CSS}
       extracts: extractRows.map(function (row) {
         return { id: row.id, name: row.name, scope: row.scope, source: row.source, path: row.path, enabled: row.enabled !== false };
       }),
+      snapshot: currentRequest && currentRequest.snapshot ? currentRequest.snapshot : undefined,
+      snapshotIgnore: readSnapshotIgnore(),
+      snapshotHeaders: readSnapshotHeaders(),
       insecure: !!(currentRequest && currentRequest.insecure),
       auth: collectAuth(),
       ws: collectWs(),
@@ -1457,6 +1512,20 @@ ${RUN_HISTORY_CSS}
     const r = lastResponse.response;
     vscode.postMessage({ type: 'save-example', status: r.status, statusText: r.statusText, headers: r.headers, body: r.bodyText });
   });
+  $('pin-snapshot').addEventListener('click', () => {
+    if (!lastResponse || !lastResponse.response) return;
+    const r = lastResponse.response;
+    vscode.postMessage({
+      type: 'pin-snapshot',
+      status: r.status,
+      headers: r.headers || {},
+      body: r.bodyText || '',
+      ignore: readSnapshotIgnore(),
+      headerNames: readSnapshotHeaders()
+    });
+  });
+  $('snapshot-ignore').addEventListener('input', () => { markDirty(); renderSnapshotPanel(); });
+  $('snapshot-headers').addEventListener('input', () => { markDirty(); renderSnapshotPanel(); });
   $('diff-example').addEventListener('click', () => {
     const id = $('example-pick').value;
     if (!id || !lastResponse || !lastResponse.response) return;
@@ -1510,6 +1579,48 @@ ${RUN_HISTORY_CSS}
     const root = $('history-root');
     if (root) root.innerHTML = html || '';
   }
+  function readSnapshotIgnore() {
+    const el = $('snapshot-ignore');
+    if (!el) return [];
+    return el.value.split('\\n').map(function (line) { return line.trim(); }).filter(function (line) { return line && line.charAt(0) !== '#'; });
+  }
+  function readSnapshotHeaders() {
+    const el = $('snapshot-headers');
+    if (!el) return [];
+    return el.value.split(',').map(function (part) { return part.trim().toLowerCase(); }).filter(Boolean);
+  }
+  function fillSnapshot(req) {
+    const ignore = (req && req.snapshotIgnore) || [];
+    const ignoreEl = $('snapshot-ignore');
+    if (ignoreEl) ignoreEl.value = ignore.join('\\n');
+    let names;
+    if (req && Array.isArray(req.snapshotHeaders)) names = req.snapshotHeaders;
+    else if (req && req.snapshot && req.snapshot.headers) names = Object.keys(req.snapshot.headers);
+    else names = ['content-type'];
+    const headerEl = $('snapshot-headers');
+    if (headerEl) headerEl.value = names.join(', ');
+    renderSnapshotPanel();
+  }
+  function renderSnapshotPanel() {
+    const result = $('snapshot-result');
+    const req = currentRequest;
+    const pinned = !!(req && req.snapshot);
+    let diff = null;
+    if (pinned && lastResponse && lastResponse.response) {
+      const r = lastResponse.response;
+      diff = diffSnapshot(req.snapshot, {
+        status: r.status,
+        headers: r.headers || {},
+        body: r.bodyText || ''
+      }, readSnapshotIgnore(), readSnapshotHeaders());
+    }
+    const count = diff && diff.changes ? diff.changes.length : 0;
+    const badge = $('diff-count');
+    if (badge) badge.textContent = count ? ' (' + count + ')' : '';
+    if (result) result.innerHTML = renderSnapshotDiff(diff, { pinned: pinned });
+    const pin = $('pin-snapshot');
+    if (pin) pin.disabled = !(lastResponse && lastResponse.response);
+  }
   function loadRequest(req) {
     currentRequest = req;
     $('method').value = req.method || 'GET';
@@ -1531,6 +1642,7 @@ ${RUN_HISTORY_CSS}
     loadAssertions(req.assertions || []);
     loadExtracts(req.extracts || []);
     fillExamples(req.examples || []);
+    fillSnapshot(req);
     syncBodyEditors();
     scheduleVarPreview();
     loadAuth(req.auth);
@@ -1588,7 +1700,7 @@ ${RUN_HISTORY_CSS}
     resetCopyButton();
     refreshResponseFind({ resetIndex: true, scroll: false });
   }
-  const responseViewIds = ['rv-body', 'rv-raw', 'rv-headers', 'rv-timeline', 'rv-request'];
+  const responseViewIds = ['rv-body', 'rv-raw', 'rv-headers', 'rv-timeline', 'rv-request', 'rv-diff'];
   function visibleResponseEl() {
     for (const id of responseViewIds) {
       const el = $(id);
@@ -2343,6 +2455,7 @@ ${RUN_HISTORY_CSS}
       $('resp-badge').textContent = '';
       const driftErr = $('drift');
       if (driftErr) { driftErr.classList.add('hidden'); driftErr.innerHTML = ''; }
+      renderSnapshotPanel();
       refreshResponseFind({ resetIndex: true, scroll: false });
       return;
     }
@@ -2387,6 +2500,7 @@ ${RUN_HISTORY_CSS}
       }
     }
     $('resp-badge').textContent = '· ' + r.status;
+    renderSnapshotPanel();
     refreshResponseFind({ resetIndex: true, scroll: true });
   }
   function fmtSize(n){
@@ -2399,7 +2513,7 @@ ${RUN_HISTORY_CSS}
     document.querySelectorAll('.subtab').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
     for (const id of responseViewIds) $(id).classList.add('hidden');
-    const viewId = {pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline', request:'rv-request'}[b.dataset.rv];
+    const viewId = {pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline', request:'rv-request', diff:'rv-diff'}[b.dataset.rv];
     if (viewId && $(viewId)) $(viewId).classList.remove('hidden');
     hidePickHint();
     refreshResponseFind({ resetIndex: true, scroll: true });
@@ -2803,6 +2917,13 @@ ${RUN_HISTORY_CSS}
       if (m.status === 'sending') showSending();
     } else if (m.type === 'token') {
       $('token-status').textContent = m.ok ? 'Token saved for this request' : ('Token error: ' + (m.error || 'failed'));
+    } else if (m.type === 'snapshot') {
+      if (currentRequest) {
+        currentRequest.snapshot = m.snapshot;
+        currentRequest.snapshotIgnore = m.snapshotIgnore || [];
+        currentRequest.snapshotHeaders = m.snapshotHeaders || [];
+      }
+      fillSnapshot(currentRequest || {});
     } else if (m.type === 'examples') {
       if (currentRequest) currentRequest.examples = m.examples || [];
       fillExamples(m.examples || []);
@@ -2968,6 +3089,11 @@ function normalizeGrpc(input: any, base: any): any {
   };
 }
 
+function ignoreOrUndefined(input: unknown): string[] | undefined {
+  const ignore = normalizeIgnoreList(input);
+  return ignore.length ? ignore : undefined;
+}
+
 function normalizeRequest(input: any, base: TLRequest): TLRequest {
   const method = HTTP_METHODS.includes(input?.method) ? input.method as HttpMethod : base.method;
   const protocol = ['http', 'websocket', 'sse', 'grpc'].includes(input?.protocol) ? input.protocol : base.protocol;
@@ -3046,6 +3172,9 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     assertions: Array.isArray(input?.assertions) ? input.assertions.filter((row: any) => row && (row.status || row.pointer)) : base.assertions,
     extracts: Array.isArray(input?.extracts) ? normalizeExtracts(input.extracts) : base.extracts,
     examples: Array.isArray(input?.examples) ? input.examples : base.examples,
+    snapshot: input && Object.prototype.hasOwnProperty.call(input, 'snapshot') ? sanitizeSnapshot(input.snapshot) : base.snapshot,
+    snapshotIgnore: Array.isArray(input?.snapshotIgnore) ? ignoreOrUndefined(input.snapshotIgnore) : base.snapshotIgnore,
+    snapshotHeaders: Array.isArray(input?.snapshotHeaders) ? normalizeHeaderNames(input.snapshotHeaders) : base.snapshotHeaders,
     insecure: typeof input?.insecure === 'boolean' ? input.insecure : base.insecure,
     scripts: {
       preRequest: Array.isArray(scriptsIn.preRequest) && scriptsIn.preRequest.length ? scriptsIn.preRequest.map(cleanScript) : [],

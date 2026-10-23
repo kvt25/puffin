@@ -959,6 +959,8 @@ async function main() {
   await require('./contract')(test);
 
   await require('./runnerCli')(test);
+  await require('./snapshot')(test);
+  await require('./snapshotCli')(test);
   await require('./extracts')(test);
   await require('./runHistory')(test);
   await require('./dataRows')(test);
