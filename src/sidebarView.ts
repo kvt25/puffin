@@ -537,6 +537,7 @@ ${UI_CSS}
         { label: 'Duplicate', command: 'puffin.duplicateCollection' },
         { label: 'Export Postman v2.1', command: 'puffin.exportCollection' },
         { label: 'Export OpenAPI (Pro)', command: 'puffin.exportOpenApi' },
+        { label: 'Link OpenAPI Spec (Pro)', command: 'puffin.linkOpenApi' },
         { sep: true },
         { label: 'Delete', command: 'puffin.deleteCollection' }
       ],

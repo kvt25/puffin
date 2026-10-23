@@ -950,6 +950,8 @@ async function main() {
   console.log('\n== response find ==');
   await require('./responseFind')(test);
 
+  await require('./contract')(test);
+
   await require('./runnerCli')(test);
   await require('./extracts')(test);
 

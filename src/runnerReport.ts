@@ -73,7 +73,7 @@ ${UI_CSS}
         <td>${status}</td>
         <td>${it.durationMs} ms</td>
         <td>${r ? fmtBytes(r.sizeBytes) : '—'}</td>
-        <td>${tline}${it.tests && it.tests.some(t=>!t.pass) ? '<br>' + it.tests.filter(t=>!t.pass).map(t=>`<span class="fail">✘ ${escapeHtml(t.name)}</span>`).join('<br>') : ''}</td>
+        <td>${tline}${it.tests && it.tests.some(t=>!t.pass) ? '<br>' + it.tests.filter(t=>!t.pass).map(t=>`<span class="fail">✘ ${escapeHtml(t.error ? `${t.name} — ${t.error}` : t.name)}</span>`).join('<br>') : ''}</td>
         <td><details><summary>detail</summary>
           <pre>[logs]\n${escapeHtml(logs)}</pre>
           <pre>[body]\n${escapeHtml(body || '(none)')}</pre>

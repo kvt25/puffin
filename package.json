@@ -269,6 +269,11 @@
         "category": "Puffin"
       },
       {
+        "command": "puffin.linkOpenApi",
+        "title": "Link OpenAPI Spec for Contract Check (Pro)",
+        "category": "Puffin"
+      },
+      {
         "command": "puffin.setAiKey",
         "title": "Set AI Key (BYOK, Pro)",
         "category": "Puffin"

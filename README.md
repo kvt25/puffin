@@ -36,7 +36,7 @@ Product screenshots are not in this release yet. Capture the real VS Code UI and
 - **Git-native storage**: per-collection JSON files with clean diffs (`Puffin: Migrate to Git-Native Multi-File Storage`)
 - **CLI + CI**: `puffin run` with JUnit/JSON reports and exit codes
 - **Data-driven runs**: CSV/JSON rows in the runner and CLI
-- **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0
+- **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0, and check live responses for contract drift
 - **BYOK AI**: explain responses, generate `pm.test` assertions with your own key (OpenAI-compatible or Anthropic)
 
 ## Privacy
@@ -123,12 +123,13 @@ GitHub Action example:
     PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
 ```
 
-Exit code is 1 when any assertion fails or any request errors. `--folder <name|id>` runs one folder. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
+Exit code is 1 when any assertion fails, any request errors, or `--contract` finds drift. `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
 - **.http / .rest**: export a collection or folder, import a file into a collection, and use the **Send in Puffin** CodeLens above each request. `{{vars}}` stay unresolved in the file
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
+- **Contract check (Pro)**: link a spec from the collection menu. After send, and in folder or collection runs, Puffin maps the request by method and path template and shows drift in the response panel. No drift shows a green "matches spec" badge
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
 - **Copy as cURL** and **Generate client code** (cURL, Node axios/fetch, Python requests, Go, Java 11, C#, PHP)
 

@@ -28,6 +28,8 @@ export interface SendResult {
   timeline: { label: string; ms: number }[];
   tests?: { name: string; pass: boolean; error?: string }[];
   scriptLogs?: string[];
+  /** Set after send when a collection has a linked OpenAPI spec. */
+  contract?: import('./contract').ContractCheck;
 }
 
 export interface TlsSettings {
