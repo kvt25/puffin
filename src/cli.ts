@@ -87,7 +87,9 @@ Options:
   --collection <name|id>   Collection to run (required)
   --folder <name|id>       Run one folder instead of the whole collection
   --env <name|id>          Environment to use
-  --data <file.csv|json>   Data-driven rows (Pro)
+  --data <file.csv|json>   One iteration per CSV or JSON row. Columns override
+                           environment and collection variables for that
+                           iteration only and are not saved.
   --iterations <n>         Iterations when --data is not used (default 1)
   --delay <ms>             Delay between requests (default 0)
   --timeout <ms>           Request timeout (default 30000)
@@ -231,6 +233,7 @@ async function main(): Promise<number> {
 
   let dataRows: Record<string, string>[] | undefined;
   if (dataFile) {
+    // The CLI license check above is the Pro gate, same as every other `puffin run` flag.
     dataRows = await loadDataRows(path.resolve(dataFile));
     if (!dataRows.length) {
       // eslint-disable-next-line no-console
