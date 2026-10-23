@@ -70,6 +70,23 @@ export interface AgentRequestLink {
   caseKey: string;
 }
 
+export type ExtractScope = 'environment' | 'collection';
+export type ExtractSource = 'json' | 'header';
+
+/**
+ * Copies one response value into a variable after every send.
+ * `path` is a JSON path (dot/bracket or JSON Pointer) or a header name.
+ * Older data files omit this field; readers treat that as no rules.
+ */
+export interface ResponseExtract {
+  id: string;
+  enabled?: boolean;
+  name: string;
+  scope: ExtractScope;
+  source: ExtractSource;
+  path: string;
+}
+
 /** Declarative check saved on the request. A status row or a JSON Pointer check. */
 export interface RequestAssertion {
   enabled?: boolean;
@@ -110,6 +127,8 @@ export interface TLRequest {
   agent?: AgentRequestLink;
   /** No-code checks. Evaluated on send, in the runner, and by `puffin run`. */
   assertions?: RequestAssertion[];
+  /** No-code response chaining. Refreshed on send, in folder runs, and by `puffin run`. */
+  extracts?: ResponseExtract[];
   /** Named responses pinned from the editor. */
   examples?: SavedExample[];
   /** Skip TLS verification for this request (cURL -k / --insecure). */
