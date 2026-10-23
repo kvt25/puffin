@@ -130,7 +130,7 @@ Exit code is 1 when any assertion fails or any request errors. `--folder <name|i
 - **.http / .rest**: export a collection or folder, import a file into a collection, and use the **Send in Puffin** CodeLens above each request. `{{vars}}` stay unresolved in the file
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
-- **Copy as cURL** and **Generate client code** (cURL, Node axios/fetch, Python requests, Go, Java 11, C#, PHP)
+- **Copy as code** (cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, Go net/http) from the request row or **Puffin: Copy Request as Code**. Secrets are replaced with `<SECRET>` unless you include them. **Generate client code** opens the same snippet.
 
 ### History
 - Every send recorded (last 500): method, URL, status, time — click to reopen, ▶ to send again

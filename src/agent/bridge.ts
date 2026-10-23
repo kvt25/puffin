@@ -2,7 +2,11 @@
 // stageDraft validates and remembers a bundle. It does not touch puffin-data.json or the network.
 // Apply writes through Store.applyAgentRequests. Run sends the reviewed snapshot once.
 
+import { prepareRequest } from '../inherit';
 import { AuthConfig, HTTP_METHODS, HttpMethod, TLCollection, TLEnvironment, TLRequest, genId } from '../models';
+import {
+  SNIPPET_LANGUAGES, isSnippetLanguage, scrubSecretValues, secretKeysForEnv, snippetForRequest
+} from '../snippets';
 import type { SendResult } from '../sender';
 import { Store } from '../store';
 import { VarEngine } from '../vars';
@@ -31,6 +35,8 @@ export interface AgentBridgeDeps {
   /** Must send the request once, without redirects, retries, or a proxy. */
   send: (req: TLRequest, ctx: { vars: Map<string, string>; signal?: AbortSignal }) => Promise<SendResult>;
   openReview?: (draftId: string) => void | Promise<void>;
+  /** Cached OAuth2 access token. The code tool redacts it and never returns the value. */
+  readOAuthToken?: (requestId: string) => Promise<string | undefined>;
 }
 
 export interface CasePatch {
@@ -121,6 +127,7 @@ export class AgentBridge {
       methods: HTTP_METHODS,
       checks: ['exists', 'type', 'equals'],
       transports: ['http'],
+      snippetLanguages: SNIPPET_LANGUAGES.map(item => item.id),
       limits: {
         localOnly: true,
         redirects: false,
@@ -154,6 +161,54 @@ export class AgentBridge {
       authRefs: this.authRefs(),
       requests: catalogRequests(this.deps.store.collections),
       variables: catalogVariables(this.deps.store.environments)
+    };
+  }
+
+  /**
+   * Code for one saved HTTP request.
+   * `includeSecrets` is ignored. SecretStorage values, Authorization tokens,
+   * and OAuth2 access tokens are always replaced with placeholders.
+   */
+  async requestCode(input: {
+    requestId?: string;
+    language?: string;
+    keepPlaceholders?: boolean;
+    includeSecrets?: boolean;
+  }): Promise<Record<string, unknown>> {
+    const found = input?.requestId ? this.deps.store.findRequest(input.requestId) : undefined;
+    if (!found) return { ok: false, error: 'Request not found.' };
+    if ((found.req.protocol || 'http') !== 'http') return { ok: false, error: 'Only HTTP requests can be copied as code.' };
+    if (!isSnippetLanguage(input.language)) {
+      return { ok: false, error: `language must be one of: ${SNIPPET_LANGUAGES.map(item => item.id).join(', ')}` };
+    }
+    const resolved = await this.deps.resolveVars(found.col);
+    const secretKeys = secretKeysForEnv(resolved.env);
+    const prepared = prepareRequest(found.col, found.req);
+    let oauthAccessToken: string | undefined;
+    if (prepared.request.auth?.type === 'oauth2' && this.deps.readOAuthToken) {
+      oauthAccessToken = await this.deps.readOAuthToken(found.req.id);
+    }
+    const result = snippetForRequest(found.req, found.col, {
+      vars: resolved.vars,
+      secretKeys,
+      oauthAccessToken
+    }, input.language, {
+      keepPlaceholders: !!input.keepPlaceholders,
+      includeSecrets: false
+    });
+    const secretValues: string[] = [];
+    for (const key of secretKeys) {
+      const value = resolved.vars.get(key);
+      if (value) secretValues.push(value);
+    }
+    if (oauthAccessToken) secretValues.push(oauthAccessToken);
+    return {
+      ok: true,
+      language: result.language,
+      label: result.label,
+      code: scrubSecretValues(result.code, secretValues),
+      warnings: result.warnings.map(warning => scrubSecretValues(warning, secretValues)),
+      secretsIncluded: false
     };
   }
 

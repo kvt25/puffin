@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Copy a request as code: cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, and Go net/http. The Code control stays on the Query/Headers row. SecretStorage values, Authorization tokens, and OAuth2 access tokens are replaced with `<SECRET>` unless you include them. `puffin_getRequestCode` returns the same snippet and never includes real secrets
 - Response chaining: in the Pretty JSON view or response headers, click a value and choose Save as variable. Puffin stores the JSON path or header name on the request and refreshes that environment or collection variable on every send, folder run, and `puffin run`. New environment keys are added to every environment
 - OAuth 2 sends `Authorization: Bearer` from a token cached in Secret Storage for that request, and refreshes it with `refreshTokenUrl` when the access token expires
 - `pm.environment.set` writes are saved on the active or linked environment. Secret keys stay in Secret Storage. `pm.environment.unset` removes the key

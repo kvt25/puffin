@@ -455,6 +455,34 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     assert.strictEqual((caps.limits as { redirects: boolean }).redirects, false);
     assert.ok((caps.checks as string[]).includes('equals'));
     assert.ok((caps.bodyTypes as string[]).includes('multipart'));
+    assert.ok((caps.snippetLanguages as string[]).includes('python-requests'));
+  });
+
+  await test('request code redacts secrets even when includeSecrets is set', async () => {
+    const h = await harness();
+    const env = await h.store.addEnvironment('dev', [{ key: 'host', value: 'api.example.com', enabled: true }]);
+    env.secretVariables = [{ id: 'sec1', key: 'apiToken' }];
+    await h.store.updateEnvironment(env);
+    h.secrets.set('sec1', SECRET);
+    await h.store.saveActiveEnvironment(env.id);
+    const col = await h.store.addCollection('Local');
+    const saved = request('Create', 'https://{{host}}/v1/{{apiToken}}', { type: 'bearer', bearer: { token: '{{apiToken}}' } });
+    saved.method = 'POST';
+    saved.headers = [{ key: 'X-Token', value: '{{apiToken}}', enabled: true }];
+    saved.body = { mode: 'json', text: '{"t":"{{apiToken}}"}' };
+    await h.store.addChild(col.root.id, saved);
+    const result = await h.bridge.requestCode({
+      requestId: saved.id,
+      language: 'node-axios',
+      includeSecrets: true
+    }) as { ok: boolean; code: string; secretsIncluded: boolean; warnings: string[] };
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+    assert.strictEqual(result.secretsIncluded, false);
+    assert.strictEqual(JSON.stringify(result).includes(SECRET), false);
+    assert.ok(result.code.includes('<SECRET:apiToken>'));
+    assert.ok(result.code.includes('api.example.com'));
+    const missing = await h.bridge.requestCode({ requestId: 'nope', language: 'curl' });
+    assert.strictEqual(missing.ok, false);
   });
 
   await test('Apply saves draft checks as request assertions', async () => {
