@@ -71,12 +71,19 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Dynamic variables: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`
 
 ### Auth (all built in)
+
+The request **Auth** tab sets auth for that request. **Inherit from parent or environment** uses the nearest folder, then the collection, then the environment for the send (the collection's linked environment, otherwise the active one). Set that fallback on the environment's Inherited auth section.
+
 - Basic · Bearer token
-- **OAuth 2**: authorization code (opens browser, local loopback callback), client credentials, password grants. **Get New Access Token** stores the token in Secret Storage for that request. Send adds `Authorization: Bearer` and refreshes it from the refresh URL (or the token URL) when it expires
-- **Inherit from parent** uses the nearest collection or folder auth
-- **Hawk** (sha256/sha1)
-- **Digest** (MD5 / SHA, qop=auth)
-- **NTLM** (NTLMv2 handshake)
+- **OAuth 2 client credentials** — token URL, client id, client secret, scope, and an optional audience. Send fetches a token, caches it, refreshes it about a minute before `expires_in`, and sets `Authorization: Bearer`. **Get New Access Token** fetches on demand
+- **OAuth 2 authorization code (PKCE)** — auth URL, token URL, client id, optional client secret and scope. **Get New Access Token** opens the browser from VS Code and uses S256 PKCE. The redirect is loopback `http://127.0.0.1` (`puffin.oauth2CallbackPort`, default 53990) or the VS Code URI handler `vscode://kienvo.puffin/oauth2`. The refresh token stays in VS Code Secret Storage and is refreshed automatically. This grant is editor-only
+- **OAuth 2 password** grant is on the same form
+- **AWS SigV4** — access key id, secret access key, optional session token, region, and service. Each request is signed (`Authorization: AWS4-HMAC-SHA256`)
+- **Hawk** (sha256/sha1) · **Digest** (MD5 / SHA, qop=auth) · **NTLM** (NTLMv2)
+
+Client secrets, passwords, bearer tokens, refresh tokens, and AWS secret keys are `{{variables}}` from the environment (including existing secret variables) or VS Code Secret Storage. A value you type is moved to Secret Storage on save. `puffin-data.json` keeps `secret:<id>`, not the secret. Copy as code still replaces those values with `<SECRET>`.
+
+`puffin run` performs client credentials (including cache and refresh) and SigV4. It does not open a browser for authorization code. CLI secrets come from `{{variables}}` or `PUFFIN_SECRETS_FILE`.
 
 ### Scripts (Postman-compatible flavor)
 - **Pre-request** and **Tests** tabs per request, sandboxed in a Node `vm` isolate (no `require`, no `process`, 3s timeout)
@@ -127,7 +134,7 @@ GitHub Action example:
     PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
 ```
 
-Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, or `--contract` finds drift. `--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
+Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, or `--contract` finds drift. `--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value) or from `{{variables}}`. Script writes update that file when a secret key changes. Client-credentials tokens are cached per data file and refreshed before they expire. AWS SigV4 signs each request. Authorization code with PKCE stays in the editor.
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
