@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Store } from './store';
 import { VarEngine } from './vars';
-import { CookieJar, KeyValueStore, SendOptions, loadTlsSettings, oauth2CacheKey, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, parseOAuth2Cache, sendRequest, serializeOAuth2Cache, TlsSettings } from './sender';
+import { CookieJar, KeyValueStore, SendOptions, loadTlsSettings, oauth2CacheKey, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, parseOAuth2Cache, sendRequest, serializeOAuth2Cache, submitOAuth2Redirect, TlsSettings } from './sender';
+import { materializeSecret } from './authSecrets';
 import { parseCurl } from './curl';
 import { exportToPostmanV21 } from './postman-import';
 import { CollectionRunner, RerunItem, RunnerRunReport } from './runner';
@@ -110,6 +111,11 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const secretSet = async (id: string, value: string) => { await ctx.secrets.store(keyFor(id), value); return id; };
   const secretDelete = async (id: string) => { await ctx.secrets.delete(keyFor(id)); };
   function keyFor(id: string): string { return `puffin.secret.${id}`; }
+  store.setAuthVault({ get: secretGet, set: async (id, value) => { await secretSet(id, value); } });
+  await store.protectAuthSecrets();
+  ctx.subscriptions.push(vscode.window.registerUriHandler({
+    handleUri(uri) { submitOAuth2Redirect(uri.toString(true)); }
+  }));
   const oauthStore: KeyValueStore = {
     get: key => Promise.resolve(ctx.secrets.get(key)),
     store: (key, value) => Promise.resolve(ctx.secrets.store(key, value))
@@ -181,6 +187,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       }),
       requestId: req.id,
       tokenStore: oauthStore,
+      secretGet,
       tls: await readTls()
     }),
     openReview: (draftId) => { reviewPanel.show(bridge, draftId); },
@@ -422,9 +429,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       return gated;
     }
     await panels.postStatus(req.id, 'sending');
-    const prepared = prepareRequest(col, req);
-    const sending = prepared.request;
     const resolved = await resolveVarsFor(col);
+    const prepared = prepareRequest(col, req, resolved.env);
+    const sending = prepared.request;
     const c = cfg();
     let tls: TlsSettings | undefined;
     try {
@@ -472,6 +479,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       vars,
       requestId: req.id,
       tokenStore: oauthStore,
+      secretGet,
       tls
     };
 
@@ -713,7 +721,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       activeEnvName: () => activeEnvName(),
       resolvePreviewVars: async text => {
         const resolved = await resolveVarsFor(found.col);
-        const prepared = prepareRequest(found.col, found.req);
+        const prepared = prepareRequest(found.col, found.req, resolved.env);
         const vars = varsWithInheritance(resolved.vars, prepared.inheritedVars);
         return varEngine().substitute(text, vars);
       },
@@ -993,7 +1001,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
             label, folder,
             {
               timeoutMs: c.timeoutMs, followRedirects: c.followRedirects, rememberCookies: c.rememberCookies,
-              cookieJar, varEngine: varEngine(), tls, tokenStore: oauthStore
+              cookieJar, varEngine: varEngine(), tls, tokenStore: oauthStore, secretGet
             },
             resolved, secretGet, opts.iterations, opts.delayMs,
             {
@@ -1075,7 +1083,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     const env = store.findEnvironment(envId);
     if (!env) return;
     await envPanels.show(env, {
-      onSave: (envId, drafts, secrets, loadedKeys) => store.saveEnvironmentVariables(envId, drafts, secrets, loadedKeys),
+      onSave: (envId, drafts, secrets, loadedKeys, auth) => store.saveEnvironmentVariables(envId, drafts, secrets, loadedKeys, auth),
       secretGet, secretSet, secretDelete
     });
   }
@@ -1450,7 +1458,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
 
   async function snippetContext(req: TLRequest, col?: TLCollection): Promise<SnippetResolveContext> {
     const resolved = await resolveVarsFor(col);
-    const prepared = prepareRequest(col, req);
+    const prepared = prepareRequest(col, req, resolved.env);
     let oauthAccessToken: string | undefined;
     if (prepared.request.auth?.type === 'oauth2') {
       oauthAccessToken = parseOAuth2Cache(await oauthStore.get(oauth2CacheKey(req.id)))?.accessToken;
@@ -1458,7 +1466,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return {
       vars: resolved.vars,
       secretKeys: secretKeysForEnv(resolved.env),
-      oauthAccessToken
+      oauthAccessToken,
+      environment: resolved.env
     };
   }
 
@@ -1604,23 +1613,39 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
 
   // ---------------- OAuth2 helper ----------------
   async function getOAuth2Token(oauth2: any, requestId: string): Promise<{ ok: boolean; error?: string }> {
-    if (!oauth2?.accessTokenUrl) return { ok: false, error: 'Token URL is required' };
+    const found = store.findRequest(requestId);
+    const resolved = await resolveVarsFor(found?.col);
+    const sub = (value: string) => varEngine().substitute(value, resolved.vars);
+    const field = async (raw: unknown): Promise<string> => sub(await materializeSecret(raw == null ? '' : String(raw), secretGet));
+    const tokenUrl = await field(oauth2?.accessTokenUrl);
+    if (!tokenUrl) return { ok: false, error: 'Token URL is required' };
     const grant = oauth2.grantType || 'client_credentials';
     try {
       let tokens;
+      const clientId = await field(oauth2.clientId);
+      const clientSecret = (await field(oauth2.clientSecret)) || undefined;
+      const scope = (await field(oauth2.scope)) || undefined;
+      const audience = (await field(oauth2.audience)) || undefined;
       if (grant === 'client_credentials') {
-        tokens = await oauth2ClientCredentials(oauth2.accessTokenUrl, oauth2.clientId, oauth2.clientSecret || undefined, oauth2.scope || undefined, cfg().timeoutMs);
+        tokens = await oauth2ClientCredentials(tokenUrl, clientId, clientSecret, scope, cfg().timeoutMs, audience);
       } else if (grant === 'password') {
-        tokens = await oauth2Password(oauth2.accessTokenUrl, oauth2.clientId, oauth2.clientSecret || undefined, oauth2.username, oauth2.password, oauth2.scope || undefined, cfg().timeoutMs);
+        tokens = await oauth2Password(tokenUrl, clientId, clientSecret, await field(oauth2.username), await field(oauth2.password), scope, cfg().timeoutMs, audience);
       } else {
-        if (!oauth2.authorizationUrl) return { ok: false, error: 'Auth URL is required for authorization_code flow' };
+        const authorizationUrl = await field(oauth2.authorizationUrl);
+        if (!authorizationUrl) return { ok: false, error: 'Auth URL is required for authorization_code flow' };
+        const redirect = oauth2.redirect === 'vscode' ? 'vscode' : 'loopback';
         tokens = await oauth2AuthorizationCode({
-          authorizationUrl: oauth2.authorizationUrl,
-          tokenUrl: oauth2.accessTokenUrl,
-          clientId: oauth2.clientId,
-          clientSecret: oauth2.clientSecret || undefined,
-          scope: oauth2.scope || undefined,
-          callbackPort: cfg().oauth2Port
+          authorizationUrl,
+          tokenUrl,
+          clientId,
+          clientSecret,
+          scope,
+          audience,
+          callbackPort: cfg().oauth2Port,
+          redirect,
+          redirectUri: redirect === 'vscode' ? `${vscode.env.uriScheme}://kienvo.puffin/oauth2` : undefined,
+          openUrl: async (url) => { await vscode.env.openExternal(vscode.Uri.parse(url)); },
+          externalizeRedirect: async (local) => (await vscode.env.asExternalUri(vscode.Uri.parse(local))).toString(true)
         });
       }
       await oauthStore.store(oauth2CacheKey(requestId), serializeOAuth2Cache(tokens));

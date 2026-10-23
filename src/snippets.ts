@@ -80,6 +80,8 @@ export interface SnippetResolveContext {
   secretKeys: Set<string>;
   /** Cached OAuth2 access token for this request, when one exists. */
   oauthAccessToken?: string;
+  /** Environment whose auth is the outermost inherit parent. */
+  environment?: { auth?: AuthConfig };
   /** Defaults to VarEngine substitution, including $dynamic variables. */
   substitute?: (input: string, vars: Map<string, string>) => string;
 }
@@ -127,7 +129,7 @@ export function resolveSnippetRequest(
   options: SnippetResolveOptions = {}
 ): { request: SnippetRequest; warnings: string[] } {
   const warnings: string[] = [];
-  const prepared = prepareRequest(collection, req);
+  const prepared = prepareRequest(collection, req, ctx.environment);
   const vars = varsWithInheritance(ctx.vars, prepared.inheritedVars);
   const source = prepared.request;
   const keepPlaceholders = !!options.keepPlaceholders;
@@ -145,6 +147,12 @@ export function resolveSnippetRequest(
     .filter(row => row.key);
 
   let auth = mapAuth(source.auth, sub, warnings);
+  if (source.auth?.type === 'awssigv4') {
+    if (!headers.some(header => header.key.toLowerCase() === 'authorization')) {
+      headers.push({ key: 'Authorization', value: `AWS4-HMAC-SHA256 ${SECRET_PLACEHOLDER}` });
+    }
+    auth = { type: 'none' };
+  }
   if (source.auth?.type === 'oauth2') {
     if (!ctx.oauthAccessToken) {
       warnings.push('OAuth2 access token is not cached; the snippet has no Authorization header.');
@@ -354,6 +362,9 @@ function mapAuth(
       return { type: 'none' };
     case 'oauth2':
       return { type: 'none' };
+    case 'awssigv4':
+      warnings.push('AWS SigV4 is signed per request. The Authorization value is <SECRET>.');
+      return { type: 'none' };
     default:
       return { type: 'none' };
   }
@@ -374,6 +385,7 @@ function redactCredential(value: string): string {
 
 function redactAuthorization(value: string): string {
   const trimmed = value.trim();
+  if (/^AWS4-HMAC-SHA256\b/i.test(trimmed)) return `AWS4-HMAC-SHA256 ${SECRET_PLACEHOLDER}`;
   const match = /^(Bearer|Basic|Digest|NTLM|Negotiate)\s+(\S(?:.*\S)?)$/i.exec(trimmed);
   if (match) {
     const credential = match[2];

@@ -183,7 +183,7 @@ export class AgentBridge {
     }
     const resolved = await this.deps.resolveVars(found.col);
     const secretKeys = secretKeysForEnv(resolved.env);
-    const prepared = prepareRequest(found.col, found.req);
+    const prepared = prepareRequest(found.col, found.req, resolved.env);
     let oauthAccessToken: string | undefined;
     if (prepared.request.auth?.type === 'oauth2' && this.deps.readOAuthToken) {
       oauthAccessToken = await this.deps.readOAuthToken(found.req.id);
@@ -191,7 +191,8 @@ export class AgentBridge {
     const result = snippetForRequest(found.req, found.col, {
       vars: resolved.vars,
       secretKeys,
-      oauthAccessToken
+      oauthAccessToken,
+      environment: resolved.env
     }, input.language, {
       keepPlaceholders: !!input.keepPlaceholders,
       includeSecrets: false
@@ -981,7 +982,11 @@ function diffAgainstProposal(working: WorkingCase): string[] {
 function collectAuthSecrets(auth: AuthConfig, secrets: string[]): void {
   const token = auth.bearer?.token;
   if (token && !token.includes('{{')) secrets.push(token);
-  for (const password of [auth.basic?.password, auth.digest?.password, auth.ntlm?.password, auth.oauth2?.clientSecret, auth.hawk?.authKey]) {
+  for (const password of [
+    auth.basic?.password, auth.digest?.password, auth.ntlm?.password,
+    auth.oauth2?.clientSecret, auth.oauth2?.password, auth.hawk?.authKey,
+    auth.awssigv4?.secretAccessKey, auth.awssigv4?.sessionToken
+  ]) {
     if (password && !password.includes('{{')) secrets.push(password);
   }
 }

@@ -138,7 +138,7 @@ export class CollectionRunner {
       for (let i = 0; i < pass.requests.length; i++) {
         if (this.aborted) break outer;
         const stored = pass.requests[i];
-        const prepared = runOpts.collection ? prepareRequest(runOpts.collection, stored) : { request: stored, inheritedVars: [] as { key: string; value: string }[] };
+        const prepared = prepareRequest(runOpts.collection, stored, resolved.env);
         const req = prepared.request;
         const progress: RunnerProgress = {
           index: i + 1, total: pass.requests.length, name: req.name,

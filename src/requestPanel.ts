@@ -747,7 +747,7 @@ ${RUN_HISTORY_CSS}
       <input type="checkbox" id="codePlaceholders"${snippet.keepPlaceholders ? ' checked' : ''}>
       {{ }}
     </label>
-    <label class="code-flag" title="Include secret values. Off replaces SecretStorage variables, Authorization tokens, and OAuth2 access tokens with &lt;SECRET&gt;.">
+    <label class="code-flag" title="Include secret values. Off replaces SecretStorage values, Authorization tokens, OAuth2 access tokens, and AWS signing material with &lt;SECRET&gt;.">
       <input type="checkbox" id="codeSecrets">
       Secrets
     </label>
@@ -861,10 +861,11 @@ ${RUN_HISTORY_CSS}
   <div class="row" style="margin-bottom:8px">
     <select id="auth-type">
       <option value="none">No Auth</option>
-      <option value="inherit">Inherit from parent</option>
+      <option value="inherit">Inherit from parent or environment</option>
       <option value="basic">Basic Auth</option>
       <option value="bearer">Bearer Token</option>
       <option value="oauth2">OAuth 2</option>
+      <option value="awssigv4">AWS SigV4</option>
       <option value="hawk">Hawk</option>
       <option value="digest">Digest</option>
       <option value="ntlm">NTLM</option>
@@ -879,35 +880,66 @@ ${RUN_HISTORY_CSS}
         <button type="button" class="pw-toggle ghost" data-for="auth-basic-pass" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
       </div>
     </div>
+    <div data-auth="inherit" class="hidden">
+      <p class="muted">Uses the nearest folder, then the collection, then the environment for this send. Client credentials and AWS SigV4 run on Send. Authorization code stays on a request set to OAuth 2 so Get New Access Token can open the browser.</p>
+    </div>
     <div data-auth="bearer" class="hidden auth-bearer">
       <label for="auth-bearer-token">Token</label>
-      <textarea id="auth-bearer-token" rows="4" autocomplete="off" spellcheck="false" placeholder="Paste a token (line breaks are ignored when sending)"></textarea>
+      <textarea id="auth-bearer-token" rows="4" autocomplete="off" spellcheck="false" placeholder="{{token}} or a value stored in Secret Storage"></textarea>
     </div>
     <div data-auth="oauth2" class="hidden">
+      <p class="muted">Client credentials fetch a token on Send, cache it, and refresh it before it expires. Authorization code opens the browser with PKCE (S256). Secrets are {{variables}} or Secret Storage — not saved in the data file. Authorization code is editor-only.</p>
       <label>Grant Type</label>
       <select id="oa-grant">
-        <option value="authorization_code">Authorization Code</option>
+        <option value="authorization_code">Authorization Code (PKCE)</option>
         <option value="client_credentials">Client Credentials</option>
         <option value="password">Password</option>
-      </select><br>
-      <label>Auth URL</label><input type="text" id="oa-auth-url"><br>
-      <label>Token URL</label><input type="text" id="oa-token-url"><br>
-      <label>Refresh URL</label><input type="text" id="oa-refresh-url" placeholder="defaults to the token URL"><br>
-      <label>Client ID</label><input type="text" id="oa-client-id"><br>
+      </select>
+      <div data-grant="authorization_code">
+        <label>Auth URL</label><input type="text" id="oa-auth-url" placeholder="https://auth.example.com/authorize">
+        <label>Redirect</label>
+        <select id="oa-redirect">
+          <option value="loopback">Loopback http://127.0.0.1</option>
+          <option value="vscode">VS Code URI handler</option>
+        </select>
+        <p class="muted">Loopback uses puffin.oauth2CallbackPort (default 53990). The VS Code handler is vscode://kienvo.puffin/oauth2. Register that redirect with the provider.</p>
+      </div>
+      <label>Token URL</label><input type="text" id="oa-token-url" placeholder="https://auth.example.com/oauth/token">
+      <label>Refresh URL</label><input type="text" id="oa-refresh-url" placeholder="defaults to the token URL">
+      <label>Client ID</label><input type="text" id="oa-client-id" placeholder="{{clientId}}">
       <label>Client Secret</label>
       <div class="pw-field">
-        <input type="password" id="oa-client-secret" autocomplete="off">
+        <input type="password" id="oa-client-secret" autocomplete="off" placeholder="{{clientSecret}}">
         <button type="button" class="pw-toggle ghost" data-for="oa-client-secret" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
       </div>
-      <label>Scope</label><input type="text" id="oa-scope"><br>
-      <label>Username (pw)</label><input type="text" id="oa-username"><br>
-      <label>Password (pw)</label>
-      <div class="pw-field">
-        <input type="password" id="oa-password" autocomplete="off">
-        <button type="button" class="pw-toggle ghost" data-for="oa-password" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      <label>Scope</label><input type="text" id="oa-scope" placeholder="optional">
+      <label>Audience</label><input type="text" id="oa-audience" placeholder="optional, sent on the token request">
+      <div data-grant="password">
+        <label>Username</label><input type="text" id="oa-username">
+        <label>Password</label>
+        <div class="pw-field">
+          <input type="password" id="oa-password" autocomplete="off">
+          <button type="button" class="pw-toggle ghost" data-for="oa-password" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+        </div>
       </div>
       <button id="get-token" class="secondary" style="margin-top:6px">Get New Access Token</button>
       <div class="muted" id="token-status"></div>
+    </div>
+    <div data-auth="awssigv4" class="hidden">
+      <p class="muted">Signs every request with AWS Signature Version 4. The secret access key and session token come from {{variables}} or Secret Storage.</p>
+      <label>Access Key ID</label><input type="text" id="aws-key" placeholder="{{accessKeyId}}" autocomplete="off">
+      <label>Secret Access Key</label>
+      <div class="pw-field">
+        <input type="password" id="aws-secret" autocomplete="off" placeholder="{{secretAccessKey}}">
+        <button type="button" class="pw-toggle ghost" data-for="aws-secret" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
+      <label>Session Token</label>
+      <div class="pw-field">
+        <input type="password" id="aws-session" autocomplete="off" placeholder="optional">
+        <button type="button" class="pw-toggle ghost" data-for="aws-session" title="Show password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
+      <label>Region</label><input type="text" id="aws-region" placeholder="us-east-1">
+      <label>Service</label><input type="text" id="aws-service" placeholder="execute-api">
     </div>
     <div data-auth="hawk" class="hidden">
       <label>Auth ID</label><input type="text" id="hawk-id"><br>
@@ -1257,14 +1289,49 @@ ${RUN_HISTORY_CSS}
     if (mode === 'none') req.body = { mode: 'none' };
     return req;
   }
+  function isSecretRef(value) {
+    return /^secret:[A-Za-z0-9_-]+$/.test(String(value || '').trim());
+  }
+  function setSecretField(id, value) {
+    const el = $(id);
+    if (!el) return;
+    const raw = value || '';
+    if (isSecretRef(raw)) {
+      el.value = '';
+      el.dataset.secretRef = raw;
+      el.placeholder = 'Stored in Secret Storage — leave blank to keep';
+    } else {
+      el.value = raw;
+      delete el.dataset.secretRef;
+    }
+  }
+  function readSecretField(id) {
+    const el = $(id);
+    if (!el) return '';
+    if (!el.value && el.dataset.secretRef) return el.dataset.secretRef;
+    return el.value;
+  }
   function collectAuth() {
     const t = $('auth-type').value;
     if (t === 'none' || t === 'inherit') return { type: t };
-    if (t === 'basic') return { type: 'basic', basic: { username: $('auth-basic-user').value, password: $('auth-basic-pass').value } };
-    if (t === 'bearer') return { type: 'bearer', bearer: { token: $('auth-bearer-token').value } };
-    if (t === 'hawk') return { type: 'hawk', hawk: { authId: $('hawk-id').value, authKey: $('hawk-key').value, algorithm: $('hawk-alg') ? $('hawk-alg').value : 'sha256', user: $('hawk-user').value } };
-    if (t === 'digest') return { type: 'digest', digest: { username: $('digest-user').value, password: $('digest-pass').value } };
-    if (t === 'ntlm') return { type: 'ntlm', ntlm: { username: $('ntlm-user').value, password: $('ntlm-pass').value, domain: $('ntlm-domain').value, workstation: $('ntlm-ws').value } };
+    if (t === 'basic') return { type: 'basic', basic: { username: $('auth-basic-user').value, password: readSecretField('auth-basic-pass') } };
+    if (t === 'bearer') return { type: 'bearer', bearer: { token: readSecretField('auth-bearer-token') } };
+    if (t === 'hawk') return { type: 'hawk', hawk: { authId: $('hawk-id').value, authKey: readSecretField('hawk-key'), algorithm: $('hawk-alg') ? $('hawk-alg').value : 'sha256', user: $('hawk-user').value } };
+    if (t === 'digest') return { type: 'digest', digest: { username: $('digest-user').value, password: readSecretField('digest-pass') } };
+    if (t === 'ntlm') return { type: 'ntlm', ntlm: { username: $('ntlm-user').value, password: readSecretField('ntlm-pass'), domain: $('ntlm-domain').value, workstation: $('ntlm-ws').value } };
+    if (t === 'awssigv4') {
+      const session = readSecretField('aws-session');
+      return {
+        type: 'awssigv4',
+        awssigv4: {
+          accessKeyId: $('aws-key').value,
+          secretAccessKey: readSecretField('aws-secret'),
+          sessionToken: session || undefined,
+          region: $('aws-region').value,
+          service: $('aws-service').value
+        }
+      };
+    }
     if (t === 'oauth2') return {
       type: 'oauth2',
       oauth2: {
@@ -1273,10 +1340,12 @@ ${RUN_HISTORY_CSS}
         accessTokenUrl: $('oa-token-url').value,
         refreshTokenUrl: $('oa-refresh-url').value,
         clientId: $('oa-client-id').value,
-        clientSecret: $('oa-client-secret').value,
+        clientSecret: readSecretField('oa-client-secret'),
         scope: $('oa-scope').value,
+        audience: $('oa-audience').value,
         username: $('oa-username').value,
-        password: $('oa-password').value
+        password: readSecretField('oa-password'),
+        redirect: $('oa-redirect').value === 'vscode' ? 'vscode' : 'loopback'
       }
     };
     return { type: 'none' };
@@ -1386,6 +1455,10 @@ ${RUN_HISTORY_CSS}
   ['body-mode','auth-type'].forEach(id => $(id).addEventListener('change', markDirty));
   $('body-mode').addEventListener('change', syncBodyEditors);
   $('auth-type').addEventListener('change', syncAuthEditors);
+  document.querySelectorAll('#pane-auth input, #pane-auth textarea, #pane-auth select').forEach(el => {
+    el.addEventListener('input', markDirty);
+    el.addEventListener('change', markDirty);
+  });
   document.querySelectorAll('.pw-toggle').forEach(btn => {
     btn.addEventListener('click', () => {
       const input = $(btn.dataset.for);
@@ -1501,9 +1574,14 @@ ${RUN_HISTORY_CSS}
   function syncAuthEditors() {
     const t = $('auth-type').value;
     document.querySelectorAll('[data-auth]').forEach(d => d.classList.toggle('hidden', d.dataset.auth !== t));
+    syncOauthGrant();
   }
   function syncOauthGrant() {
-    // nothing dynamic yet; kept for future conditional fields
+    const grant = $('oa-grant') ? $('oa-grant').value : '';
+    document.querySelectorAll('[data-grant]').forEach(el => {
+      const ok = el.dataset.grant.split(' ').indexOf(grant) >= 0;
+      el.classList.toggle('hidden', !ok);
+    });
   }
 
   function renderRunHistory(html) {
@@ -1559,11 +1637,19 @@ ${RUN_HISTORY_CSS}
     });
     const a = auth || { type: 'none' };
     $('auth-type').value = a.type || 'none';
-    if (a.basic) { $('auth-basic-user').value = a.basic.username || ''; $('auth-basic-pass').value = a.basic.password || ''; }
-    if (a.bearer) $('auth-bearer-token').value = a.bearer.token || '';
-    if (a.hawk) { $('hawk-id').value = a.hawk.authId || ''; $('hawk-key').value = a.hawk.authKey || ''; $('hawk-alg').value = a.hawk.algorithm || 'sha256'; $('hawk-user').value = a.hawk.user || ''; }
-    if (a.digest) { $('digest-user').value = a.digest.username || ''; $('digest-pass').value = a.digest.password || ''; }
-    if (a.ntlm) { $('ntlm-user').value = a.ntlm.username || ''; $('ntlm-pass').value = a.ntlm.password || ''; $('ntlm-domain').value = a.ntlm.domain || ''; $('ntlm-ws').value = a.ntlm.workstation || ''; }
+    if (a.basic) { $('auth-basic-user').value = a.basic.username || ''; setSecretField('auth-basic-pass', a.basic.password || ''); }
+    if (a.bearer) setSecretField('auth-bearer-token', a.bearer.token || '');
+    if (a.hawk) { $('hawk-id').value = a.hawk.authId || ''; setSecretField('hawk-key', a.hawk.authKey || ''); $('hawk-alg').value = a.hawk.algorithm || 'sha256'; $('hawk-user').value = a.hawk.user || ''; }
+    if (a.digest) { $('digest-user').value = a.digest.username || ''; setSecretField('digest-pass', a.digest.password || ''); }
+    if (a.ntlm) { $('ntlm-user').value = a.ntlm.username || ''; setSecretField('ntlm-pass', a.ntlm.password || ''); $('ntlm-domain').value = a.ntlm.domain || ''; $('ntlm-ws').value = a.ntlm.workstation || ''; }
+    if (a.awssigv4) {
+      const aws = a.awssigv4;
+      $('aws-key').value = aws.accessKeyId || '';
+      setSecretField('aws-secret', aws.secretAccessKey || '');
+      setSecretField('aws-session', aws.sessionToken || '');
+      $('aws-region').value = aws.region || '';
+      $('aws-service').value = aws.service || '';
+    }
     if (a.oauth2) {
       const o = a.oauth2;
       $('oa-grant').value = o.grantType || 'client_credentials';
@@ -1571,12 +1657,15 @@ ${RUN_HISTORY_CSS}
       $('oa-token-url').value = o.accessTokenUrl || '';
       $('oa-refresh-url').value = o.refreshTokenUrl || '';
       $('oa-client-id').value = o.clientId || '';
-      $('oa-client-secret').value = o.clientSecret || '';
+      setSecretField('oa-client-secret', o.clientSecret || '');
       $('oa-scope').value = o.scope || '';
+      $('oa-audience').value = o.audience || '';
       $('oa-username').value = o.username || '';
-      $('oa-password').value = o.password || '';
+      setSecretField('oa-password', o.password || '');
+      $('oa-redirect').value = o.redirect === 'vscode' ? 'vscode' : 'loopback';
     }
     syncAuthEditors();
+    syncOauthGrant();
   }
 
   // ---------- response rendering ----------
@@ -2987,6 +3076,13 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     domain: String(authIn.ntlm?.domain ?? ''), workstation: String(authIn.ntlm?.workstation ?? '')
   };
   else if (auth.type === 'inherit') auth = { type: 'inherit' };
+  else if (auth.type === 'awssigv4') auth.awssigv4 = {
+    accessKeyId: String(authIn.awssigv4?.accessKeyId ?? ''),
+    secretAccessKey: String(authIn.awssigv4?.secretAccessKey ?? ''),
+    sessionToken: authIn.awssigv4?.sessionToken ? String(authIn.awssigv4.sessionToken) : undefined,
+    region: String(authIn.awssigv4?.region ?? ''),
+    service: String(authIn.awssigv4?.service ?? '')
+  };
   else if (auth.type === 'oauth2') auth.oauth2 = {
     grantType: ['authorization_code', 'client_credentials', 'password'].includes(authIn.oauth2?.grantType)
       ? authIn.oauth2.grantType : 'authorization_code',
@@ -2996,8 +3092,10 @@ function normalizeRequest(input: any, base: TLRequest): TLRequest {
     clientId: String(authIn.oauth2?.clientId ?? ''),
     clientSecret: String(authIn.oauth2?.clientSecret ?? ''),
     scope: String(authIn.oauth2?.scope ?? ''),
+    audience: authIn.oauth2?.audience ? String(authIn.oauth2.audience) : undefined,
     username: String(authIn.oauth2?.username ?? ''),
-    password: String(authIn.oauth2?.password ?? '')
+    password: String(authIn.oauth2?.password ?? ''),
+    redirect: authIn.oauth2?.redirect === 'vscode' ? 'vscode' : undefined
   };
 
   const bm: BodyMode = ['none', 'json', 'text', 'xml', 'form', 'binary', 'graphql', 'multipart'].includes(input?.body?.mode)

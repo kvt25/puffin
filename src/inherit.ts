@@ -1,6 +1,7 @@
 // Resolve auth, headers, and variables inherited from a collection and its folders.
 // Nearest ancestor wins. The request wins over every ancestor.
-// An auth type of `inherit` walks parents. `none` and every other type stay on the request.
+// An auth type of `inherit` walks parents, then the environment passed to prepareRequest.
+// `none` and every other type stay on the request.
 
 import { AuthConfig, KV, TLCollection, TLFolder, TLRequest, isFolder } from './models';
 
@@ -30,9 +31,14 @@ export function ancestorScopes(col: TLCollection, requestId: string): InheritedS
   return scopes;
 }
 
-export function prepareRequest(col: TLCollection | undefined, req: TLRequest): PreparedRequest {
-  if (!col) return { request: req, inheritedVars: [] };
-  const nearestFirst = ancestorScopes(col, req.id);
+export function prepareRequest(
+  col: TLCollection | undefined,
+  req: TLRequest,
+  environment?: { auth?: AuthConfig } | null
+): PreparedRequest {
+  const nearestFirst = col ? ancestorScopes(col, req.id) : [];
+  if (environment?.auth) nearestFirst.push({ auth: environment.auth });
+  if (!nearestFirst.length) return { request: req, inheritedVars: [] };
   const outerToInner = [...nearestFirst].reverse();
   const auth = resolveAuth(req.auth, nearestFirst.map(scope => scope.auth));
   const headers = mergeHeaders([...outerToInner.map(scope => scope.headers || []), req.headers || []]);
