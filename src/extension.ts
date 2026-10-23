@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { Store } from './store';
 import { VarEngine } from './vars';
@@ -30,6 +31,46 @@ import { AgentBridge } from './agent/bridge';
 import { agentSendOptions } from './agent/http';
 import { registerAgentTools } from './agent/lmTools';
 import { AgentReviewPanel } from './agent/reviewPanel';
+import { draftRequestsFromDiff, gitDiffArgs, parseUnifiedDiff, SourceMap } from './routeDraft';
+import { readGitDiff, readGitShow } from './routeDraft/git';
+
+async function loadRouteSources(
+  cwd: string,
+  diff: string,
+  oldRev: string | null,
+  newRev: string | null
+): Promise<SourceMap> {
+  const sources: SourceMap = {};
+  const root = path.resolve(cwd);
+  for (const file of parseUnifiedDiff(diff)) {
+    if (file.binary) continue;
+    const key = file.newPath ?? file.oldPath;
+    if (!key) continue;
+    const oldText = file.oldPath && oldRev ? await readGitShow(cwd, oldRev, file.oldPath) : undefined;
+    let newText: string | undefined;
+    if (file.newPath) {
+      if (newRev) newText = await readGitShow(cwd, newRev, file.newPath);
+      else newText = await readWorktree(root, file.newPath);
+    }
+    if (file.oldPath && oldText === undefined) continue;
+    if (file.newPath && newText === undefined) continue;
+    const entry: { old?: string; new?: string } = {};
+    if (oldText !== undefined) entry.old = oldText;
+    if (newText !== undefined) entry.new = newText;
+    sources[key] = entry;
+  }
+  return sources;
+}
+
+async function readWorktree(root: string, file: string): Promise<string | undefined> {
+  const full = path.resolve(root, file);
+  if (full !== root && !full.startsWith(root + path.sep)) return undefined;
+  try {
+    return await fs.promises.readFile(full, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
 
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   // License state is declared first so the storage resolver can gate directory mode.
@@ -125,7 +166,109 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }),
     openReview: (draftId) => { reviewPanel.show(bridge, draftId); }
   });
-  ctx.subscriptions.push(registerAgentTools(bridge));
+
+  async function chooseDraftCollection(collectionId?: string, prompt = false): Promise<TLCollection | undefined> {
+    if (collectionId) {
+      const named = store.findCollection(collectionId);
+      if (named) return named;
+    }
+    const selectedId = ctx.workspaceState.get<string>('puffin.lastCollectionId');
+    if (selectedId) {
+      const selected = store.findCollection(selectedId);
+      if (selected) return selected;
+    }
+    if (!prompt) return undefined;
+    return pickCollection('Draft changed routes into which collection?');
+  }
+
+  async function runDraftFromChanges(input: {
+    diff?: string;
+    refRange?: string;
+    collectionId?: string;
+    prompt?: boolean;
+  }): Promise<Record<string, unknown>> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    let diffText = input.diff;
+    let oldRev: string | null = null;
+    let newRev: string | null = null;
+    let haveRevs = false;
+    if (diffText === undefined) {
+      if (!folder) {
+        const error = 'Open a folder to draft requests from git changes.';
+        void vscode.window.showWarningMessage(error);
+        return { ok: false, error };
+      }
+      let refRange = input.refRange;
+      if (input.prompt) {
+        const entered = await vscode.window.showInputBox({
+          title: 'Draft requests from changes',
+          prompt: 'Git ref range. Leave empty to diff the working tree against HEAD.',
+          placeHolder: 'main..feature'
+        });
+        if (entered === undefined) return { ok: false, error: 'Cancelled.' };
+        refRange = entered;
+      }
+      const parsed = gitDiffArgs(refRange ?? '');
+      if (!parsed.ok) {
+        void vscode.window.showWarningMessage(parsed.error);
+        return { ok: false, error: parsed.error };
+      }
+      oldRev = parsed.oldRev;
+      newRev = parsed.newRev;
+      haveRevs = true;
+      try {
+        diffText = await readGitDiff(folder.uri.fsPath, parsed.args);
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        void vscode.window.showWarningMessage(`Git diff failed: ${error}`);
+        return { ok: false, error };
+      }
+    } else if (input.refRange) {
+      const parsed = gitDiffArgs(input.refRange);
+      if (parsed.ok) {
+        oldRev = parsed.oldRev;
+        newRev = parsed.newRev;
+        haveRevs = true;
+      }
+    }
+    const collection = await chooseDraftCollection(input.collectionId, input.prompt);
+    if (!collection) {
+      if (!input.prompt) return { ok: false, error: 'No collection selected. Pass collectionId or select a collection in Puffin.' };
+      return { ok: false, error: 'No collection selected.' };
+    }
+    const sources = folder && haveRevs && diffText
+      ? await loadRouteSources(folder.uri.fsPath, diffText, oldRev, newRev)
+      : undefined;
+    const result = draftRequestsFromDiff({ diff: diffText ?? '', collection, sources, bridge });
+    for (const skipped of result.skipped) void vscode.window.showWarningMessage(skipped.message);
+    const stage = result.stage as { ok?: boolean; draftId?: string; revision?: number; unresolvedInputs?: unknown[]; errors?: unknown[] } | undefined;
+    if (stage?.ok && stage.draftId && typeof stage.revision === 'number') {
+      await bridge.reviewDraft(stage.draftId, stage.revision);
+    } else if (!result.staged.length) {
+      void vscode.window.showInformationMessage(result.message);
+    } else if (stage && stage.ok === false) {
+      void vscode.window.showWarningMessage('Could not stage the route draft.');
+    }
+    return {
+      ok: result.ok && stage?.ok !== false,
+      message: result.message,
+      staged: result.staged,
+      skipped: result.skipped,
+      deleted: result.deleted,
+      truncated: result.truncated,
+      draftId: stage?.draftId,
+      revision: stage?.revision,
+      unresolvedInputs: stage?.unresolvedInputs,
+      errors: stage?.errors
+    };
+  }
+
+  ctx.subscriptions.push(registerAgentTools(bridge, {
+    draftFromChanges: (toolInput) => runDraftFromChanges({ ...toolInput, prompt: false })
+  }));
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.draftFromChanges', async () => {
+    await runDraftFromChanges({ prompt: true });
+  }));
   ctx.subscriptions.push(store.onDidChange(() => { void reviewPanel.refresh(); }));
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.showAgentReview', async () => {
     const id = bridge.latestDraftId();

@@ -760,6 +760,9 @@ async function main() {
   const { runAgentBridgeTests } = require('../../out/test/agentBridge');
   await runAgentBridgeTests(test);
 
+  const { runRouteDraftTests } = require('../../out/test/routeDraft');
+  await runRouteDraftTests(test);
+
   console.log('\n== LIVE WS + SSE smoke test ==');
   await test('websocket echo over dispatchRequest', async () => {
     const WebSocket = require('ws');
