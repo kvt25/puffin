@@ -1,0 +1,40 @@
+# Example only. It is not the workflow that tests this repository.
+# `yarn cli` runs this repo. A published install uses `puffin` instead.
+name: puffin
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: yarn
+
+      - name: Install
+        run: yarn install --frozen-lockfile
+
+      - name: Run Puffin
+        run: >
+          yarn cli run
+          --collection "My API"
+          --env staging
+          --run-history ./run-history.json
+          --junit junit.xml
+          --html-report out/puffin-report.html
+        env:
+          PUFFIN_LICENSE: ${{ secrets.PUFFIN_LICENSE }}
+          PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: puffin-report
+          path: out/puffin-report.html

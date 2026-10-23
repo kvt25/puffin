@@ -959,6 +959,7 @@ async function main() {
   await require('./contract')(test);
 
   await require('./runnerCli')(test);
+  await require('./htmlReport')(test);
   await require('./extracts')(test);
   await require('./runHistory')(test);
   await require('./dataRows')(test);
