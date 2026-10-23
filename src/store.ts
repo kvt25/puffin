@@ -6,6 +6,7 @@ import {
   PersistenceAdapter, PersistedData, PersistHint,
   SingleFileAdapter, normalizeData, EMPTY_DATA
 } from './storage';
+import { mergeVariableList } from './extract';
 import {
   EnvironmentVariableDraft, ScriptWriteResult, alignEnvironmentVariableKeys,
   applyEnvironmentVariableDrafts, applyScriptEnvironmentWrites, propagateReplacedVariableKeys
@@ -351,6 +352,17 @@ export class Store {
    * `loadedKeys` is what that editor was showing — keys added elsewhere since
    * then are kept. Omit it when `drafts` is the full list.
    */
+  /** Collection-scoped extract writes. Existing keys are updated; new keys are appended. */
+  async applyCollectionVarWrites(collectionId: string, setVars: Record<string, string>): Promise<void> {
+    const col = this.findCollection(collectionId);
+    if (!col) return;
+    const keys = Object.keys(setVars || {}).filter(key => key);
+    if (!keys.length) return;
+    col.variables = mergeVariableList(col.variables, setVars);
+    col.updatedAt = Date.now();
+    await this.persist({ kind: 'collection', collectionId: col.id });
+  }
+
   async applyScriptWrites(
     envId: string,
     setVars: Record<string, string>,

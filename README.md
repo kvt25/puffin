@@ -84,12 +84,13 @@ The only calls Puffin makes off the machine are license validation, when you act
 - `pm.test('name', () => { ... })` + chai-style `pm.expect(...)`: `.to.have.status(200)`, `.to.eql`, `.to.have.property`, `.not`, etc.
 - Variables set in pre-request scripts flow into the request and are saved on the active or linked environment. `pm.environment.unset` removes the key. Secret-looking keys and existing secret keys are written to Secret Storage
 - No-code **assertions** (expected status, JSON Pointer `exists` / `type` / `equals`) live next to test scripts and run on send, in the runner, and in `puffin run`
+- No-code **extracts**: click a Pretty JSON value or a response header and choose Save as variable. The JSON path or header name is stored on the request and refreshed into the active environment or the collection on every send, folder run, and `puffin run`
 - Test assertions show per-request pass/fail
 - Pro: **✨ Gen tests** button generates assertions from the last response with your AI key
 
 ### Collection Runner
 - Run a whole collection, or one folder, with N iterations and inter-request delay
-- Progress with cancellation; variables set by scripts persist across requests in a run and are saved to the environment
+- Progress with cancellation; variables set by scripts, and values copied by extracts, persist across requests in a run and are saved to the environment or the collection
 - HTML report: per-request status/time/size, assertion results, script logs, response bodies, and **Re-run failed**
 - Pro: **data-driven runs** — pick a CSV/JSON file, one iteration per row
 

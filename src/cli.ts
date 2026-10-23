@@ -254,6 +254,9 @@ async function main(): Promise<number> {
           const written = await store.applyScriptWrites(env, merged, unsetVars);
           for (const item of written.secretWrites) await secretSet(item.id, item.value);
           for (const id of written.secretDeletes) await secretDelete(id);
+        },
+        onCollectionVars: async (setVars) => {
+          await store.applyCollectionVarWrites(col.id, setVars);
         }
       }
     );

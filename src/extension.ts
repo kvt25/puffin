@@ -8,6 +8,7 @@ import { exportToPostmanV21 } from './postman-import';
 import { CollectionRunner, RunnerRunReport } from './runner';
 import { prepareRequest, varsWithInheritance } from './inherit';
 import { evaluateSavedAssertions } from './assertions';
+import { applyExtractWrites, collectExtractWrites } from './extract';
 import { folderToHttp, parseHttp } from './httpFile';
 import { HttpCodeLensProvider } from './httpLens';
 import { editInheritedSettings } from './inheritPanel';
@@ -341,6 +342,20 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       ? evaluateSavedAssertions(result.response.status, result.response.bodyText, req.assertions)
       : evaluateSavedAssertions(undefined, undefined, req.assertions);
     if (declarative.length) tests = [...(tests || []), ...declarative];
+
+    if (result.response && req.extracts?.length) {
+      const writes = collectExtractWrites(req.extracts, {
+        headers: result.response.headers,
+        bodyText: result.response.bodyText
+      });
+      const buckets = applyExtractWrites(vars, col, writes);
+      if (Object.keys(buckets.environment).length) {
+        await persistScriptVars(resolved.env?.id, buckets.environment, []);
+      }
+      if (col && Object.keys(buckets.collection).length) {
+        await store.applyCollectionVarWrites(col.id, buckets.collection);
+      }
+    }
 
     result.tests = tests;
     result.scriptLogs = logs;
@@ -735,6 +750,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
               onlyRequestIds: opts.onlyIds, collection: col,
               onScriptVars: async (envId, setVars, unsetVars, setGlobals) => {
                 await persistScriptVars(envId, { ...setVars, ...(setGlobals || {}) }, unsetVars);
+              },
+              onCollectionVars: async (setVars) => {
+                await store.applyCollectionVarWrites(col.id, setVars);
               }
             }
           );
