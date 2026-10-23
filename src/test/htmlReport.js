@@ -190,6 +190,56 @@ module.exports = async function runHtmlReportTests(test) {
     assert.ok(html.includes('Bearer &lt;SECRET&gt;'), html);
   });
 
+  await test('auth secrets and Authorization headers are redacted, including AWS SigV4', () => {
+    const awsSecret = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
+    const clientSecret = 'oauth-client-secret-value';
+    const session = 'aws-session-token-value';
+    const signature = '5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31';
+    const authorization = `AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=${signature}`;
+    const html = reportToHtml({
+      collectionName: 'Auth',
+      startedAt: 0,
+      finishedAt: 10,
+      totalMs: 10,
+      passed: 0,
+      failed: 1,
+      errors: 0,
+      items: [{
+        requestId: 'req-aws',
+        name: 'Signed',
+        iteration: 0,
+        durationMs: 10,
+        logs: [`client ${clientSecret}`],
+        tests: [{ name: 'status', pass: false, error: `saw ${signature}` }],
+        result: {
+          request: {
+            method: 'GET',
+            url: 'https://example.amazonaws.com/?note=1',
+            headers: {
+              authorization,
+              'x-amz-security-token': session
+            },
+            bodyText: `{"note":"${awsSecret}"}`
+          },
+          response: {
+            status: 403,
+            statusText: 'Forbidden',
+            headers: { 'www-authenticate': `Bearer realm="${clientSecret}"` },
+            bodyText: `{"error":"${signature}","secretAccessKey":"${awsSecret}"}`
+          },
+          timeline: []
+        }
+      }]
+    }, { secrets: [awsSecret, clientSecret] });
+    assert.equal(html.includes(awsSecret), false, html);
+    assert.equal(html.includes(clientSecret), false, html);
+    assert.equal(html.includes(session), false, html);
+    assert.equal(html.includes(signature), false, html);
+    assert.equal(html.includes('Credential=AKIDEXAMPLE'), false, html);
+    assert.ok(html.includes('AWS4-HMAC-SHA256 &lt;SECRET&gt;'), html);
+    assert.ok(html.includes('x-amz-security-token: &lt;SECRET&gt;'), html);
+  });
+
   await test('--help documents --html-report', async () => {
     const result = await runCli(['--help']);
     assert.strictEqual(result.code, 0, result.stderr);

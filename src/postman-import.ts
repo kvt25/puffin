@@ -122,8 +122,22 @@ function authToPostman(auth?: AuthConfig): any | undefined {
         { key: 'clientId', value: o.clientId || '', type: 'string' },
         { key: 'clientSecret', value: o.clientSecret || '', type: 'string' },
         { key: 'scope', value: o.scope || '', type: 'string' },
+        { key: 'audience', value: o.audience || '', type: 'string' },
         { key: 'username', value: o.username || '', type: 'string' },
         { key: 'password', value: o.password || '', type: 'string' }
+      ]
+    };
+  }
+  if (auth.type === 'awssigv4' && auth.awssigv4) {
+    const aws = auth.awssigv4;
+    return {
+      type: 'awsv4',
+      awsv4: [
+        { key: 'accessKey', value: aws.accessKeyId || '', type: 'string' },
+        { key: 'secretKey', value: aws.secretAccessKey || '', type: 'string' },
+        { key: 'sessionToken', value: aws.sessionToken || '', type: 'string' },
+        { key: 'region', value: aws.region || '', type: 'string' },
+        { key: 'service', value: aws.service || '', type: 'string' }
       ]
     };
   }

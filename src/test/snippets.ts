@@ -132,6 +132,23 @@ export async function runSnippetTests(test: TestFn): Promise<void> {
     assert.strictEqual(rawCode.includes('literal-token'), false, 'oauth bearer replaces the Authorization header');
   });
 
+  await test('AWS SigV4 snippet redacts the signature and omits the secret key', () => {
+    const secret = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
+    const req = request({
+      method: 'GET',
+      url: 'https://example.amazonaws.com/',
+      auth: {
+        type: 'awssigv4',
+        awssigv4: { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: secret, region: 'us-east-1', service: 'service' }
+      }
+    });
+    const resolved = resolveSnippetRequest(req, undefined, { vars: new Map(), secretKeys: new Set() }, {});
+    const code = generateSnippet('curl', resolved.request).code;
+    assert.strictEqual(code.includes(secret), false);
+    assert.ok(code.includes('AWS4-HMAC-SHA256 <SECRET>'));
+    assert.ok(resolved.warnings.some(warning => warning.includes('<SECRET>')));
+  });
+
   await test('basic password is redacted and username stays', () => {
     const req = request({
       method: 'GET',

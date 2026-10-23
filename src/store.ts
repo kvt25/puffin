@@ -11,6 +11,7 @@ import {
   EnvironmentVariableDraft, ScriptWriteResult, alignEnvironmentVariableKeys,
   applyEnvironmentVariableDrafts, applyScriptEnvironmentWrites, propagateReplacedVariableKeys
 } from './envVars';
+import { AuthSecretVault, liftPersistedAuthSecrets } from './authSecrets';
 export type StoreChangeListener = () => void;
 
 /**
@@ -24,6 +25,20 @@ export class Store {
   private data: PersistedData = { ...EMPTY_DATA, collections: [], environments: [], history: [] };
   private listeners = new Set<StoreChangeListener>();
   private readonly adapterResolver: () => PersistenceAdapter;
+  private authVault?: AuthSecretVault;
+
+  /** Move literal auth secrets into SecretStorage before the data file is written. */
+  setAuthVault(vault: AuthSecretVault | undefined): void {
+    this.authVault = vault;
+  }
+
+  /** Lift any plaintext auth secrets already in memory and save when something changed. */
+  async protectAuthSecrets(): Promise<void> {
+    if (!this.authVault) return;
+    const before = JSON.stringify(this.data);
+    await liftPersistedAuthSecrets(this.data, this.authVault);
+    if (JSON.stringify(this.data) !== before) await this.persist({ kind: 'bulk' });
+  }
 
   constructor(adapterOrPathResolver: PersistenceAdapter | (() => string) | (() => PersistenceAdapter)) {
     if (typeof adapterOrPathResolver === 'function') {
@@ -66,6 +81,7 @@ export class Store {
   }
 
   private async persist(hint?: PersistHint): Promise<void> {
+    if (this.authVault) await liftPersistedAuthSecrets(this.data, this.authVault);
     await this.adapterResolver().persist(this.data, hint);
     for (const fn of this.listeners) fn();
   }
@@ -412,11 +428,13 @@ export class Store {
     envId: string,
     drafts: EnvironmentVariableDraft[],
     secretVariables: SecretEntry[] = [],
-    loadedKeys?: string[]
+    loadedKeys?: string[],
+    auth?: AuthConfig | null
   ): Promise<void> {
     const env = this.findEnvironment(envId);
     if (!env) return;
     applyEnvironmentVariableDrafts(this.data.environments, envId, drafts, secretVariables, loadedKeys);
+    if (auth !== undefined) env.auth = auth && auth.type !== 'none' ? auth : undefined;
     env.updatedAt = Date.now();
     await this.persist({ kind: 'environment' });
   }

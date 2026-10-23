@@ -239,7 +239,8 @@ export function requestToCurl(req: TLRequest, sub: (s: string) => string = s => 
     }
     case 'oauth2':
     case 'hawk':
-      warnings.push(`${auth.type === 'oauth2' ? 'OAuth2' : 'Hawk'} auth is computed per request and is not included.`);
+    case 'awssigv4':
+      warnings.push(`${auth.type === 'oauth2' ? 'OAuth2' : auth.type === 'awssigv4' ? 'AWS SigV4' : 'Hawk'} auth is computed per request and is not included.`);
       break;
   }
 

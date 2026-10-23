@@ -15,6 +15,7 @@
 //   PUFFIN_DATA / PUFFIN_DATA_DIR, PUFFIN_LICENSE,
 //   PUFFIN_WORKER_URL, PUFFIN_TIMEOUT
 
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -122,6 +123,13 @@ Options:
   --worker-url <url>       License worker URL (or PUFFIN_WORKER_URL)
   -h, --help               Show this help
 
+Auth:
+  Client credentials and AWS SigV4 run here. Tokens are cached per data file
+  and refreshed before they expire. Authorization code (PKCE) is editor-only.
+  Secrets are {{variables}} or PUFFIN_SECRETS_FILE (ref id -> value), not
+  plain text in the data file. --html-report redacts those secrets and
+  Authorization headers.
+
 Exit code is 1 when any assertion fails, any request errors, --contract finds drift, or --snapshot finds drift.
 --update-snapshots re-pins and does not fail the run for snapshot drift.
 --report-flaky never changes that code.`);
@@ -194,7 +202,31 @@ async function main(): Promise<number> {
     : new SingleFileAdapter(() => path.resolve(dataFilePath));
 
   const store = new Store(adapter);
+
+  // CLI secrets: read from PUFFIN_SECRETS_FILE (JSON map refId->value) if present.
+  const secretsFile = process.env.PUFFIN_SECRETS_FILE || '';
+  let secretsMap: Record<string, string> = {};
+  if (secretsFile) {
+    try {
+      secretsMap = JSON.parse(await fs.promises.readFile(secretsFile, 'utf8'));
+    } catch { /* ignore */ }
+  }
+  const kvFile = cliKvPath(dataDir || dataFilePath);
+  const kv = new FileKeyValueStore(kvFile);
+  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id] ?? await kv.get(`secret:${id}`);
+  const secretSet = async (id: string, value: string): Promise<void> => {
+    secretsMap[id] = value;
+    await kv.store(`secret:${id}`, value);
+    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
+  };
+  const secretDelete = async (id: string): Promise<void> => {
+    delete secretsMap[id];
+    await kv.store(`secret:${id}`, '');
+    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
+  };
+  store.setAuthVault({ get: secretGet, set: async (id, value) => { await secretSet(id, value); } });
   await store.load();
+  await store.protectAuthSecrets();
 
   const col = store.collections.find(c => c.id === collectionSel || c.name === collectionSel);
   if (!col) {
@@ -225,28 +257,6 @@ async function main(): Promise<number> {
     }
     envId = env.id;
   }
-
-  // CLI secrets: read from PUFFIN_SECRETS_FILE (JSON map refId->value) if present.
-  const secretsFile = process.env.PUFFIN_SECRETS_FILE || '';
-  let secretsMap: Record<string, string> = {};
-  if (secretsFile) {
-    try {
-      secretsMap = JSON.parse(await fs.promises.readFile(secretsFile, 'utf8'));
-    } catch { /* ignore */ }
-  }
-  const kvFile = path.join(os.tmpdir(), 'puffin-cli-kv.json');
-  const kv = new FileKeyValueStore(kvFile);
-  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id] ?? await kv.get(`secret:${id}`);
-  const secretSet = async (id: string, value: string): Promise<void> => {
-    secretsMap[id] = value;
-    await kv.store(`secret:${id}`, value);
-    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
-  };
-  const secretDelete = async (id: string): Promise<void> => {
-    delete secretsMap[id];
-    await kv.store(`secret:${id}`, '');
-    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
-  };
 
   const cookieJar = new CookieJar(kv);
   if (rememberCookies) await cookieJar.load();
@@ -306,7 +316,7 @@ async function main(): Promise<number> {
       folderSel ? `${col.name} / ${root.name}` : col.name, root,
       {
         timeoutMs, followRedirects, rememberCookies, cookieJar, varEngine: engine, tls,
-        tokenStore: kv, requestId: undefined
+        tokenStore: kv, secretGet, requestId: undefined
       },
       resolved, secretGet, iterations, delayMs,
       {
@@ -380,6 +390,11 @@ async function main(): Promise<number> {
   } finally {
     process.off('SIGINT', onSigint);
   }
+}
+
+function cliKvPath(dataPath: string): string {
+  const key = crypto.createHash('sha1').update(path.resolve(dataPath)).digest('hex').slice(0, 12);
+  return path.join(os.tmpdir(), `puffin-cli-kv-${key}.json`);
 }
 
 /** One snapshot per request. With --data, the last response that arrived is stored. */

@@ -360,10 +360,11 @@ function redactHeaderValue(key: string, value: string, secrets: string[]): strin
   return scrubSecretValues(value, secrets);
 }
 
-/** Matches copy-as-code: `Bearer <SECRET>`, and any other Authorization value becomes `<SECRET>`. */
+/** Matches copy-as-code: `Bearer <SECRET>`, `AWS4-HMAC-SHA256 <SECRET>`, and any other Authorization value becomes `<SECRET>`. */
 function redactAuthorization(value: string): string {
   const trimmed = value.trim();
-  const match = /^(Bearer|Basic|Digest|NTLM|Negotiate)\s+(\S(?:.*\S)?)$/i.exec(trimmed);
+  if (/^AWS4-HMAC-SHA256\b/i.test(trimmed)) return `AWS4-HMAC-SHA256 ${SECRET_PLACEHOLDER}`;
+  const match = /^(Bearer|Basic|Digest|NTLM|Negotiate|Hawk)\s+(\S(?:.*\S)?)$/i.exec(trimmed);
   if (match) {
     if (isSecretPlaceholder(match[2])) return `${match[1]} ${match[2]}`;
     return `${match[1]} ${SECRET_PLACEHOLDER}`;
@@ -375,7 +376,13 @@ function redactAuthorization(value: string): string {
 function credentialParts(value: string): string[] {
   const trimmed = value.trim();
   if (!trimmed || isSecretPlaceholder(trimmed)) return [];
-  const match = /^(Bearer|Basic|Digest|NTLM|Negotiate)\s+(\S(?:.*\S)?)$/i.exec(trimmed);
+  if (/^AWS4-HMAC-SHA256\b/i.test(trimmed)) {
+    const found: string[] = [trimmed];
+    const signature = /\bSignature=([A-Fa-f0-9]{16,})/.exec(trimmed);
+    if (signature) found.push(signature[1]);
+    return found;
+  }
+  const match = /^(Bearer|Basic|Digest|NTLM|Negotiate|Hawk)\s+(\S(?:.*\S)?)$/i.exec(trimmed);
   const credential = match ? match[2] : trimmed;
   const found: string[] = [];
   if (credential && !isSecretPlaceholder(credential)) found.push(credential);

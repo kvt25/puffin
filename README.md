@@ -72,12 +72,19 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Dynamic variables: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`
 
 ### Auth (all built in)
+
+The request **Auth** tab sets auth for that request. **Inherit from parent or environment** uses the nearest folder, then the collection, then the environment for the send (the collection's linked environment, otherwise the active one). Set that fallback on the environment's Inherited auth section.
+
 - Basic · Bearer token
-- **OAuth 2**: authorization code (opens browser, local loopback callback), client credentials, password grants. **Get New Access Token** stores the token in Secret Storage for that request. Send adds `Authorization: Bearer` and refreshes it from the refresh URL (or the token URL) when it expires
-- **Inherit from parent** uses the nearest collection or folder auth
-- **Hawk** (sha256/sha1)
-- **Digest** (MD5 / SHA, qop=auth)
-- **NTLM** (NTLMv2 handshake)
+- **OAuth 2 client credentials** — token URL, client id, client secret, scope, and an optional audience. Send fetches a token, caches it, refreshes it about a minute before `expires_in`, and sets `Authorization: Bearer`. **Get New Access Token** fetches on demand
+- **OAuth 2 authorization code (PKCE)** — auth URL, token URL, client id, optional client secret and scope. **Get New Access Token** opens the browser from VS Code and uses S256 PKCE. The redirect is loopback `http://127.0.0.1` (`puffin.oauth2CallbackPort`, default 53990) or the VS Code URI handler `vscode://kienvo.puffin/oauth2`. The refresh token stays in VS Code Secret Storage and is refreshed automatically. This grant is editor-only
+- **OAuth 2 password** grant is on the same form
+- **AWS SigV4** — access key id, secret access key, optional session token, region, and service. Each request is signed (`Authorization: AWS4-HMAC-SHA256`)
+- **Hawk** (sha256/sha1) · **Digest** (MD5 / SHA, qop=auth) · **NTLM** (NTLMv2)
+
+Client secrets, passwords, bearer tokens, refresh tokens, and AWS secret keys are `{{variables}}` from the environment (including existing secret variables) or VS Code Secret Storage. A value you type is moved to Secret Storage on save. `puffin-data.json` keeps `secret:<id>`, not the secret. Copy as code still replaces those values with `<SECRET>`.
+
+`puffin run` performs client credentials (including cache and refresh) and SigV4. It does not open a browser for authorization code. CLI secrets come from `{{variables}}` or `PUFFIN_SECRETS_FILE`.
 
 ### Scripts (Postman-compatible flavor)
 - **Pre-request** and **Tests** tabs per request, sandboxed in a Node `vm` isolate (no `require`, no `process`, 3s timeout)
@@ -122,7 +129,7 @@ puffin run --collection "My API" --update-snapshots
 
 `--report-flaky` prints flaky and slow requests after the summary, including after a `--data` run. It does not change the exit code. Each data row is recorded as its own result. Pass `--run-history <file>` (or `PUFFIN_RUN_HISTORY`) when you are not using `--data-dir`. Single-file runs do not record history unless that path is set, so `puffin-data.json` stays free of results, bodies, and secrets. Row values are not written into run history.
 
-`--html-report out/puffin-report.html` writes one self-contained HTML file (inline CSS and script, no external assets). The summary counts passed, failed, and skipped requests, plus duration. Each request is listed, and a `--data` iteration is named `Request [iter N]`. Failures include the assertion message and a request/response excerpt. Secret values are replaced with `<SECRET>`, the same placeholder as copy as code. Flaky and slow requests are included when run history was recorded (the same rows as `--report-flaky`). OpenAPI drift is included when `--contract` is used. Snapshot drift is included when `--snapshot` is used: each compared request is listed as matched or drifted, with the changed status, header, or JSON path. Skipped stays 0: every request the runner executed is passed or failed. The file does not change the exit code. JUnit and JSON reports are unchanged.
+`--html-report out/puffin-report.html` writes one self-contained HTML file (inline CSS and script, no external assets). The summary counts passed, failed, and skipped requests, plus duration. Each request is listed, and a `--data` iteration is named `Request [iter N]`. Failures include the assertion message and a request/response excerpt. Secret values are replaced with `<SECRET>`, the same placeholder as copy as code, including auth secrets and Authorization headers (`Bearer`, `Basic`, and `AWS4-HMAC-SHA256`). Flaky and slow requests are included when run history was recorded (the same rows as `--report-flaky`). OpenAPI drift is included when `--contract` is used. Snapshot drift is included when `--snapshot` is used: each compared request is listed as matched or drifted, with the changed status, header, or JSON path. Skipped stays 0: every request the runner executed is passed or failed. The file does not change the exit code. JUnit and JSON reports are unchanged.
 
 GitHub Actions: [examples/github-actions.yml](examples/github-actions.yml) runs the collection and uploads that HTML file with `actions/upload-artifact`. `if: always()` keeps the artifact when the run fails.
 
@@ -140,7 +147,7 @@ GitHub Actions: [examples/github-actions.yml](examples/github-actions.yml) runs 
 
 Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, `--contract` finds drift, or `--snapshot` finds drift. `--snapshot` compares each response with the snapshot pinned on that request. Drift in status, a selected header, or a JSON path is a failed test in the summary, in the JUnit report, and in the HTML report. Requests with no snapshot are skipped; if none of the requests in the run have one, the exit code is 1. `--update-snapshots` re-pins from this run and does not fail on drift. One snapshot is stored per request. With `--data`, every row is compared with that snapshot, and `--update-snapshots` keeps the last row. Ignore paths are the ones saved on the request.
 
-`--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report and the HTML report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
+`--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report and the HTML report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value) or from `{{variables}}`. Script writes update that file when a secret key changes. Client-credentials tokens are cached per data file and refreshed before they expire. AWS SigV4 signs each request. Authorization code with PKCE stays in the editor.
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
@@ -148,7 +155,7 @@ Exit code is 1 when any assertion fails, any request errors, any `--data` iterat
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
 - **Contract check (Pro)**: **Link OpenAPI Spec for Contract Check** on the collection. After send, and in folder or collection runs, Puffin maps the request by method and path template and lists drift in the response panel: a field added or removed, a type change, a missing required field, an unexpected status, or a content-type mismatch. No drift shows a green "matches spec" badge
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
-- **Copy as code** (cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, Go net/http) from the Code control on the Query/Headers row, or **Puffin: Copy Request as Code**. A `{{ }}` checkbox leaves `{{variables}}` unreplaced. SecretStorage values, Authorization tokens, and OAuth2 access tokens are replaced with `<SECRET>` (a named secret variable is `<SECRET:name>`) unless Secrets is checked. `puffin_getRequestCode` returns one of those snippets and never includes secret values. **Generate client code** opens the same snippet.
+- **Copy as code** (cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, Go net/http) from the Code control on the Query/Headers row, or **Puffin: Copy Request as Code**. A `{{ }}` checkbox leaves `{{variables}}` unreplaced. SecretStorage values, Authorization tokens, OAuth2 access tokens, and AWS signing material are replaced with `<SECRET>` (a named secret variable is `<SECRET:name>`) unless Secrets is checked. `puffin_getRequestCode` returns one of those snippets and never includes secret values. **Generate client code** opens the same snippet.
 
 ### History
 - Every send recorded (last 500): method, URL, status, time — click to reopen, ▶ to send again

@@ -102,6 +102,8 @@ export function requestToHttp(req: TLRequest, folderPath: string[] = []): string
     lines.push('# @auth inherit');
   } else if (auth?.type === 'oauth2') {
     lines.push('# @auth oauth2');
+  } else if (auth?.type === 'awssigv4') {
+    lines.push('# @auth awssigv4');
   }
   for (const header of headers.values()) lines.push(`${header.key}: ${header.value}`);
   const mode = req.body?.mode || 'none';

@@ -1,10 +1,10 @@
 import * as vscode from 'vscode';
-import { TLEnvironment, SecretEntry, genId } from './models';
+import { AuthConfig, TLEnvironment, SecretEntry, genId } from './models';
 import { EnvironmentVariableDraft, variableKeys } from './envVars';
 import { UI_CSS } from './uiTheme';
 
 export interface EnvPanelCallbacks {
-  onSave(envId: string, drafts: EnvironmentVariableDraft[], secrets: SecretEntry[], loadedKeys: string[]): Promise<void>;
+  onSave(envId: string, drafts: EnvironmentVariableDraft[], secrets: SecretEntry[], loadedKeys: string[], auth?: AuthConfig | null): Promise<void>;
   secretGet(id: string): Promise<string | undefined>;
   secretSet(key: string, value: string): Promise<string>; // returns ref id
   secretDelete(refId: string): Promise<void>;
@@ -77,7 +77,7 @@ export class EnvironmentPanelManager {
           });
         }
         try {
-          await callbacks.onSave(cur.env.id, drafts, secrets, loadedKeys);
+          await callbacks.onSave(cur.env.id, drafts, secrets, loadedKeys, m.auth || null);
           cur.panel.title = `Env: ${cur.env.name}`;
           for (const open of this.panels.values()) await postEnv(open);
           await cur.panel.webview.postMessage({ type: 'saved' });
@@ -109,9 +109,10 @@ async function postEnv(set: EnvSet): Promise<void> {
   const e = set.env;
   set.loadedKeys = variableKeys(e);
   await set.panel.webview.postMessage({
-    type: 'env',
+      type: 'env',
     env: {
       name: e.name,
+      auth: e.auth || { type: 'none' },
       rows: [
         ...(e.variables || []).filter(v => !v.isSecret).map(v => ({
           key: v.key, value: v.value, enabled: v.enabled !== false, isSecret: false, refId: ''
@@ -144,6 +145,8 @@ ${UI_CSS}
   td { padding:4px 4px; vertical-align:middle; }
   .c1 { width:28px; } .ck { width:30%; } .cv { width:45%; } .cs { width:110px;} .cd { width:30px;}
   h3 { font-size:15px; font-weight:550; letter-spacing:-0.02em; margin: 0 0 14px; opacity:.85; }
+  label { display:block; margin-top:10px; font-size:12px; opacity:.75; }
+  #auth-type, .auth-block input { width:100%; margin-top:4px; }
   .del { padding: 4px 8px; opacity:.45; }
   .del:hover { opacity:1; background: var(--tl-fill); }
   p.muted { margin-top: 12px; line-height: 1.45; }
@@ -157,6 +160,33 @@ ${UI_CSS}
   <button id="add-secret" class="secondary">Add secret</button>
 </div>
 <p class="muted">Secrets stay in VS Code encrypted storage — never written to the data file. Leave a secret value empty to keep the stored one.</p>
+<h3 style="margin-top:22px">Inherited auth</h3>
+<p class="muted">Requests set to Inherit use this when no folder or collection auth is closer. Use {{variables}} for secrets.</p>
+<label>Type</label>
+<select id="auth-type">
+  <option value="none">No Auth</option>
+  <option value="bearer">Bearer</option>
+  <option value="oauth2">OAuth 2 client credentials</option>
+  <option value="awssigv4">AWS SigV4</option>
+</select>
+<div id="auth-bearer" class="auth-block">
+  <label>Token</label>
+  <input id="auth-bearer-token" type="password" autocomplete="off" placeholder="{{token}}">
+</div>
+<div id="auth-oauth2" class="auth-block">
+  <label>Token URL</label><input id="oa-token-url" type="text" placeholder="https://auth.example.com/oauth/token">
+  <label>Client ID</label><input id="oa-client-id" type="text" placeholder="{{clientId}}">
+  <label>Client Secret</label><input id="oa-client-secret" type="password" autocomplete="off" placeholder="{{clientSecret}}">
+  <label>Scope</label><input id="oa-scope" type="text">
+  <label>Audience</label><input id="oa-audience" type="text" placeholder="optional">
+</div>
+<div id="auth-awssigv4" class="auth-block">
+  <label>Access Key ID</label><input id="aws-key" type="text" placeholder="{{accessKeyId}}">
+  <label>Secret Access Key</label><input id="aws-secret" type="password" autocomplete="off" placeholder="{{secretAccessKey}}">
+  <label>Session Token</label><input id="aws-session" type="password" autocomplete="off" placeholder="optional">
+  <label>Region</label><input id="aws-region" type="text" placeholder="us-east-1">
+  <label>Service</label><input id="aws-service" type="text" placeholder="execute-api">
+</div>
 <div class="row" style="margin-top:18px"><button id="save">Save</button></div>
 
 <script>
@@ -185,6 +215,71 @@ ${UI_CSS}
   }
   document.getElementById('add-var').onclick = () => addRow();
   document.getElementById('add-secret').onclick = () => addRow({ isSecret: true });
+  let loadedAuth = { type: 'none' };
+  function isSecretRef(value) { return /^secret:[A-Za-z0-9_-]+$/.test(String(value || '').trim()); }
+  function setSecret(id, value) {
+    const el = document.getElementById(id);
+    const raw = value || '';
+    if (isSecretRef(raw)) { el.value = ''; el.dataset.secretRef = raw; el.placeholder = 'Stored — leave blank to keep'; }
+    else { el.value = raw; delete el.dataset.secretRef; }
+  }
+  function readSecret(id) {
+    const el = document.getElementById(id);
+    if (!el.value && el.dataset.secretRef) return el.dataset.secretRef;
+    return el.value;
+  }
+  function val(id) { return document.getElementById(id).value; }
+  function showAuth() {
+    const type = document.getElementById('auth-type').value;
+    ['bearer', 'oauth2', 'awssigv4'].forEach(name => {
+      document.getElementById('auth-' + name).style.display = name === type ? '' : 'none';
+    });
+  }
+  document.getElementById('auth-type').onchange = showAuth;
+  function fillAuth(auth) {
+    loadedAuth = auth && auth.type ? auth : { type: 'none' };
+    const type = loadedAuth.type === 'bearer' || loadedAuth.type === 'oauth2' || loadedAuth.type === 'awssigv4' ? loadedAuth.type : 'none';
+    document.getElementById('auth-type').value = type;
+    const bearer = loadedAuth.bearer || {};
+    const oa = loadedAuth.oauth2 || {};
+    const aws = loadedAuth.awssigv4 || {};
+    setSecret('auth-bearer-token', bearer.token || '');
+    document.getElementById('oa-token-url').value = oa.accessTokenUrl || '';
+    document.getElementById('oa-client-id').value = oa.clientId || '';
+    setSecret('oa-client-secret', oa.clientSecret || '');
+    document.getElementById('oa-scope').value = oa.scope || '';
+    document.getElementById('oa-audience').value = oa.audience || '';
+    document.getElementById('aws-key').value = aws.accessKeyId || '';
+    setSecret('aws-secret', aws.secretAccessKey || '');
+    setSecret('aws-session', aws.sessionToken || '');
+    document.getElementById('aws-region').value = aws.region || '';
+    document.getElementById('aws-service').value = aws.service || '';
+    showAuth();
+  }
+  function collectAuth() {
+    const type = document.getElementById('auth-type').value;
+    if (type === 'none') return { type: 'none' };
+    if (type === 'bearer') return { type: 'bearer', bearer: { token: readSecret('auth-bearer-token') } };
+    if (type === 'oauth2') {
+      const prev = loadedAuth.type === 'oauth2' && loadedAuth.oauth2 ? loadedAuth.oauth2 : {};
+      return { type: 'oauth2', oauth2: Object.assign({}, prev, {
+        grantType: prev.grantType || 'client_credentials',
+        accessTokenUrl: val('oa-token-url'),
+        clientId: val('oa-client-id'),
+        clientSecret: readSecret('oa-client-secret'),
+        scope: val('oa-scope'),
+        audience: val('oa-audience')
+      }) };
+    }
+    const session = readSecret('aws-session');
+    return { type: 'awssigv4', awssigv4: {
+      accessKeyId: val('aws-key'),
+      secretAccessKey: readSecret('aws-secret'),
+      sessionToken: session || undefined,
+      region: val('aws-region'),
+      service: val('aws-service')
+    } };
+  }
   document.getElementById('save').onclick = () => {
     if (saving || !hydrated) return;
     saving = true;
@@ -196,7 +291,7 @@ ${UI_CSS}
       isSecret: !!tr.dataset.isSecret,
       refId: tr.dataset.refId
     }));
-    vscode.postMessage({ type:'save', rows, hydrated });
+    vscode.postMessage({ type:'save', rows, hydrated, auth: collectAuth() });
   };
   window.addEventListener('message', ev => {
     const m = ev.data;
@@ -204,6 +299,7 @@ ${UI_CSS}
       hydrated = false;
       rowsEl.innerHTML='';
       for (const r of m.env.rows) addRow(r);
+      fillAuth(m.env.auth);
       hydrated = true;
     }
     else if (m.type === 'secret-revealed') {
