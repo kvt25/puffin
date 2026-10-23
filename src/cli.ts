@@ -7,8 +7,9 @@
 //     [--data rows.csv|rows.json] [--iterations N] [--delay ms]
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
 //     [--data-file ./puffin-data.json|--data-dir ./puffin-data]
-//     [--junit report.xml] [--json report.json]
+//     [--junit report.xml] [--json report.json] [--html-report report.html]
 //     [--contract [openapi.json]]
+//     [--snapshot] [--update-snapshots]
 //     [--license-key TL-...]  (or PUFFIN_LICENSE env)
 // Env:
 //   PUFFIN_DATA / PUFFIN_DATA_DIR, PUFFIN_LICENSE,
@@ -23,9 +24,11 @@ import { TLFolder, isFolder } from './models';
 import { SingleFileAdapter, DirectoryAdapter, PersistenceAdapter, DEFAULT_DATA_FILENAME } from './storage';
 import { VarEngine } from './vars';
 import { CookieJar, KeyValueStore, loadTlsSettings } from './sender';
-import { CollectionRunner } from './runner';
+import { CollectionRunner, RunnerItemResult, RunnerRunReport } from './runner';
 import { loadDataRows } from './dataFile';
+import { reportToHtml } from './ciReportHtml';
 import { exitCodeFor, reportToJUnit, reportToJson, reportToSummary } from './runnerReportCli';
+import { captureSnapshot, folderHasSnapshot, headerNamesFor } from './snapshot';
 import { RunHistoryStore, RUN_HISTORY_FILENAME, clampRunHistoryLimit, formatHealthReport } from './runHistory';
 import { validateViaWorker, validateOfflineDevKey } from './licenseCore';
 import { loadOpenApiText, resolveSpecPath } from './contract';
@@ -105,11 +108,17 @@ Options:
   --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
   --json <path>            Write JSON report
+  --html-report <path>     Write one self-contained HTML report
   --run-history <path>     Record run history (default: <data-dir>/run-history.json)
   --run-history-limit <n>  Results kept per request (default 50)
   --report-flaky           Print flaky and slow requests (does not change the exit code)
   --contract [<file>]      Fail when responses drift from an OpenAPI 3 spec.
                            Omit the file to use the spec linked on the collection.
+  --snapshot               Compare each response with the snapshot pinned on
+                           that request. Exit 1 on drift. Requests with no
+                           snapshot are skipped. Exit 1 when none are pinned.
+  --update-snapshots       Re-pin snapshots from this run. Does not fail on
+                           drift. With --data, the last row is stored.
   --license-key <key>      Pro license key (or PUFFIN_LICENSE)
   --worker-url <url>       License worker URL (or PUFFIN_WORKER_URL)
   -h, --help               Show this help
@@ -118,9 +127,11 @@ Auth:
   Client credentials and AWS SigV4 run here. Tokens are cached per data file
   and refreshed before they expire. Authorization code (PKCE) is editor-only.
   Secrets are {{variables}} or PUFFIN_SECRETS_FILE (ref id -> value), not
-  plain text in the data file.
+  plain text in the data file. --html-report redacts those secrets and
+  Authorization headers.
 
-Exit code is 1 when any assertion fails, any request errors, or --contract finds drift.
+Exit code is 1 when any assertion fails, any request errors, --contract finds drift, or --snapshot finds drift.
+--update-snapshots re-pins and does not fail the run for snapshot drift.
 --report-flaky never changes that code.`);
 }
 
@@ -170,7 +181,10 @@ async function main(): Promise<number> {
   const insecure = hasFlag(argv, ['--insecure', '-k']);
   const junitPath = argValue(argv, ['--junit']);
   const jsonPath = argValue(argv, ['--json']);
+  const htmlReportPath = argValue(argv, ['--html-report']);
   const reportFlaky = hasFlag(argv, ['--report-flaky']);
+  const compareSnapshots = hasFlag(argv, ['--snapshot']);
+  const updateSnapshots = hasFlag(argv, ['--update-snapshots']);
   const runHistoryLimit = clampRunHistoryLimit(argValue(argv, ['--run-history-limit']));
   const contractSel = contractArg(argv);
   const licenseKey = argValue(argv, ['--license-key']) || process.env.PUFFIN_LICENSE || '';
@@ -308,6 +322,7 @@ async function main(): Promise<number> {
       {
         iterationCount: iterations, delayMs, dataRows, collection: col,
         contract: contractDoc ? { document: contractDoc } : undefined,
+        snapshot: compareSnapshots && !updateSnapshots,
         onScriptVars: async (env, setVars, unsetVars, setGlobals) => {
           const merged = { ...setVars, ...(setGlobals || {}) };
           if (!env) return;
@@ -341,15 +356,37 @@ async function main(): Promise<number> {
         }
       })));
     }
+    if (htmlReportPath) {
+      const health = runHistory.enabled
+        ? runHistory.reportFor(report.items.map(item => ({ requestId: item.requestId, name: item.name })))
+        : undefined;
+      await fs.promises.mkdir(path.dirname(path.resolve(htmlReportPath)), { recursive: true });
+      await fs.promises.writeFile(path.resolve(htmlReportPath), reportToHtml(report, {
+        health,
+        historyRecorded: runHistory.enabled,
+        secrets: Object.values(secretsMap).filter((value): value is string => typeof value === 'string')
+      }), 'utf8');
+    }
+    if (updateSnapshots) await updatePinnedSnapshots(store, report);
     // eslint-disable-next-line no-console
     console.log(reportToSummary(report));
+    if (updateSnapshots) {
+      // eslint-disable-next-line no-console
+      console.log('Snapshots updated.');
+    }
     if (reportFlaky) {
       // eslint-disable-next-line no-console
       console.log(runHistory.enabled
         ? formatHealthReport(runHistory.reportFor(report.items.map(item => ({ requestId: item.requestId, name: item.name }))))
         : 'Run history was not recorded. Pass --run-history or use --data-dir.');
     }
-    return exitCodeFor(report);
+    let code = exitCodeFor(report);
+    if (compareSnapshots && !updateSnapshots && !folderHasSnapshot(root)) {
+      // eslint-disable-next-line no-console
+      console.error('No pinned snapshots. Pin a response in the editor or pass --update-snapshots.');
+      if (code === 0) code = 1;
+    }
+    return code;
   } finally {
     process.off('SIGINT', onSigint);
   }
@@ -358,6 +395,27 @@ async function main(): Promise<number> {
 function cliKvPath(dataPath: string): string {
   const key = crypto.createHash('sha1').update(path.resolve(dataPath)).digest('hex').slice(0, 12);
   return path.join(os.tmpdir(), `puffin-cli-kv-${key}.json`);
+}
+
+/** One snapshot per request. With --data, the last response that arrived is stored. */
+async function updatePinnedSnapshots(store: Store, report: RunnerRunReport): Promise<void> {
+  const latest = new Map<string, RunnerItemResult>();
+  for (const item of report.items) {
+    if (item.result.response) latest.set(item.requestId, item);
+  }
+  for (const [id, item] of latest) {
+    const found = store.findRequest(id);
+    const response = item.result.response;
+    if (!found || !response) continue;
+    const names = headerNamesFor(found.req);
+    found.req.snapshot = captureSnapshot({
+      status: response.status,
+      headers: response.headers,
+      body: response.bodyText || ''
+    }, names);
+    if (!Array.isArray(found.req.snapshotHeaders)) found.req.snapshotHeaders = names;
+    await store.updateRequest(found.req);
+  }
 }
 
 function resolveRunHistoryPath(dataDir: string, explicit: string | undefined): string | undefined {

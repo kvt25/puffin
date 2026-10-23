@@ -16,7 +16,8 @@ import { applyExtractWrites, collectExtractWrites } from './extract';
 import { folderToHttp, parseHttp } from './httpFile';
 import { HttpCodeLensProvider } from './httpLens';
 import { editInheritedSettings } from './inheritPanel';
-import { EXAMPLE_BODY_CAP, EXAMPLE_MAX_COUNT, SavedExample } from './models';
+import { EXAMPLE_BODY_CAP, EXAMPLE_MAX_COUNT, ResponseSnapshot, SavedExample } from './models';
+import { captureSnapshot } from './snapshot';
 import { RequestPanelManager } from './requestPanel';
 import { EnvironmentPanelManager } from './envPanel';
 import { showRunnerReport } from './runnerReport';
@@ -726,7 +727,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         return varEngine().substitute(text, vars);
       },
       onSaveExample: (_id, name, payload) => saveExample(requestId, name, payload),
-      onDiffExample: (exampleId, current) => diffExample(requestId, exampleId, current)
+      onDiffExample: (exampleId, current) => diffExample(requestId, exampleId, current),
+      onPinSnapshot: (_id, payload) => pinSnapshot(requestId, payload)
     });
     void panels.broadcastEnv(activeEnvName());
   }
@@ -748,6 +750,33 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     found.req.updatedAt = Date.now();
     await store.updateRequest(found.req);
     return examples;
+  }
+
+  async function pinSnapshot(requestId: string, payload: {
+    status: number;
+    headers: Record<string, string>;
+    body: string;
+    ignore: string[];
+    headerNames: string[];
+  }): Promise<{ snapshot: ResponseSnapshot; snapshotIgnore: string[]; snapshotHeaders: string[] } | undefined> {
+    const found = store.findRequest(requestId);
+    if (!found) return undefined;
+    const headerNames = payload.headerNames || [];
+    const ignore = payload.ignore || [];
+    found.req.snapshot = captureSnapshot({
+      status: payload.status,
+      headers: payload.headers,
+      body: payload.body
+    }, headerNames);
+    found.req.snapshotIgnore = ignore.length ? ignore : undefined;
+    found.req.snapshotHeaders = headerNames;
+    found.req.updatedAt = Date.now();
+    await store.updateRequest(found.req);
+    return {
+      snapshot: found.req.snapshot,
+      snapshotIgnore: found.req.snapshotIgnore || [],
+      snapshotHeaders: found.req.snapshotHeaders
+    };
   }
 
   async function diffExample(requestId: string, exampleId: string, current: string): Promise<void> {
