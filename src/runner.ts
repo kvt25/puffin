@@ -36,13 +36,25 @@ export type RunnerProgress = {
   iteration?: number; iterationTotal?: number;
 };
 
+/** One failed request, with the data row that produced it when the run was data-driven. */
+export interface RerunItem {
+  requestId: string;
+  dataRow?: Record<string, string>;
+}
+
 export interface RunnerRunOptions {
   iterationCount?: number;
   delayMs?: number;
-  /** Data-driven rows (CSV/JSON); each row becomes one iteration merged into vars. Pro. */
+  /**
+   * Data-driven rows (CSV/JSON). Each row is one iteration.
+   * Columns overlay environment and collection variables for that iteration only
+   * and are not written back to the session or the saved environment. Pro.
+   */
   dataRows?: Record<string, string>[];
-  /** When set, only these request ids run. */
+  /** When set, only these request ids run. Ignored when `onlyItems` is set. */
   onlyRequestIds?: string[];
+  /** Re-run specific request/row pairs. Each entry is its own iteration. */
+  onlyItems?: RerunItem[];
   /** Collection used to inherit auth, headers, and variables. */
   collection?: TLCollection;
   /** OpenAPI document. When set, drift findings are failed assertions. Pro. */
@@ -74,8 +86,12 @@ export class CollectionRunner {
 
   /**
    * Run every request in a collection (folders flattened depth-first).
-   * Variable writes from pre-request scripts persist across requests within the run.
-   * When dataRows is provided, each row is one iteration merged into session vars (Pro).
+   * Without a data file, variable writes from scripts and extracts persist across
+   * requests and iterations in the run.
+   * With a data file, each row is an isolated iteration: columns win over
+   * environment and collection variables for that iteration, extracts and scripts
+   * still chain to later requests in the same iteration, and the next row starts
+   * from the original environment again. Row values are not persisted.
    */
   async run(
     collectionName: string,
@@ -105,43 +121,46 @@ export class CollectionRunner {
 
     this.controller = new AbortController();
     const dataRows = runOpts.dataRows && runOpts.dataRows.length ? runOpts.dataRows : undefined;
-    const iterations = dataRows ? dataRows.length : Math.max(1, runOpts.iterationCount ?? iterationCount);
     const delay = runOpts.delayMs ?? delayMs;
-
-    const sessionVars = new Map(resolved.vars); // mutable copy shared across the run
+    const passes = planPasses(selected, order, dataRows, runOpts.onlyItems, runOpts.iterationCount ?? iterationCount);
+    const baseVars = new Map(resolved.vars);
+    const sharedSession = new Map(resolved.vars);
+    const collectionSnapshot = passes.some(pass => pass.row) && runOpts.collection
+      ? (runOpts.collection.variables || []).map(variable => ({ ...variable }))
+      : undefined;
 
     outer:
-    for (let iter = 0; iter < iterations; iter++) {
-      const row = dataRows?.[iter];
-      if (row) {
-        for (const [k, v] of Object.entries(row)) sessionVars.set(k, v);
+    for (const pass of passes) {
+      const sessionVars = pass.row ? new Map(baseVars) : sharedSession;
+      if (pass.row && runOpts.collection && collectionSnapshot) {
+        runOpts.collection.variables = collectionSnapshot.map(variable => ({ ...variable }));
       }
-      for (let i = 0; i < selected.length; i++) {
+      for (let i = 0; i < pass.requests.length; i++) {
         if (this.aborted) break outer;
-        const stored = selected[i];
+        const stored = pass.requests[i];
         const prepared = runOpts.collection ? prepareRequest(runOpts.collection, stored) : { request: stored, inheritedVars: [] as { key: string; value: string }[] };
         const req = prepared.request;
         const progress: RunnerProgress = {
-          index: i + 1, total: selected.length, name: req.name,
-          iteration: iter + 1, iterationTotal: iterations
+          index: i + 1, total: pass.requests.length, name: req.name,
+          iteration: pass.iteration, iterationTotal: passes.length
         };
         for (const fn of this.progressListeners) fn(progress);
 
         const tItem = Date.now();
-
-        // fresh per-request view over the shared session vars
-        const perReqVars = varsWithInheritance(sessionVars, prepared.inheritedVars);
-        const varEngineView: VarEngine = VarEngine.withStaticMap(perReqVars);
+        const inherited = prepared.inheritedVars;
+        let perReqVars = viewVars(sessionVars, inherited, pass.row);
+        let varEngineView: VarEngine = VarEngine.withStaticMap(perReqVars);
 
         const sendOpts: SendOptions = {
           ...baseOpts,
           vars: perReqVars,
           varEngine: varEngineView,
-          signal: this.controller.signal,
+          signal: this.controller!.signal,
           requestId: stored.id
         };
 
-        // pre-request scripts may mutate vars
+        // pre-request scripts may mutate vars. Data columns are re-applied afterwards
+        // so a script write cannot outrank the row for this send.
         const preCodes = (req.scripts?.preRequest || []).map(s => s.code);
         let preLogs: string[] = [];
         if (preCodes.length) {
@@ -153,15 +172,18 @@ export class CollectionRunner {
               requestDraft: draft
             });
             preLogs = pre.console;
-            absorbVars(perReqVars, pre);
             absorbVars(sessionVars, pre);
+            perReqVars = viewVars(sessionVars, inherited, pass.row);
+            varEngineView = VarEngine.withStaticMap(perReqVars);
+            sendOpts.vars = perReqVars;
+            sendOpts.varEngine = varEngineView;
             if (runOpts.onScriptVars) await runOpts.onScriptVars(resolved.env?.id, pre.setVars, pre.unsetVars, pre.setGlobals);
           } catch (e: any) {
             report.items.push({
               requestId: req.id, name: req.name,
               result: { request: { method: req.method, url: req.url, headers: {} }, error: `Pre-request script error: ${e.message}`, timeline: [] },
               logs: preLogs, durationMs: Date.now() - tItem,
-              iteration: iter + 1, dataRowIndex: row ? iter : undefined, dataRow: row
+              iteration: pass.iteration, dataRowIndex: pass.dataRowIndex, dataRow: pass.row
             });
             report.errors++;
             continue;
@@ -191,7 +213,6 @@ export class CollectionRunner {
             });
             testOut = after.tests;
             testLogs = after.console;
-            absorbVars(perReqVars, after);
             absorbVars(sessionVars, after);
             if (runOpts.onScriptVars) await runOpts.onScriptVars(resolved.env?.id, after.setVars, after.unsetVars, after.setGlobals);
           } catch (e: any) {
@@ -213,7 +234,6 @@ export class CollectionRunner {
               bodyText: res.response.bodyText
             });
             const buckets = applyExtractWrites(sessionVars, runOpts.collection, writes);
-            for (const [key, value] of Object.entries(buckets.environment)) perReqVars.set(key, value);
             if (runOpts.onScriptVars && Object.keys(buckets.environment).length) {
               await runOpts.onScriptVars(resolved.env?.id, buckets.environment, [], {});
             }
@@ -244,7 +264,7 @@ export class CollectionRunner {
           requestId: stored.id, name: req.name, result: res,
           tests: testOut, logs: [...preLogs, ...testLogs],
           durationMs: Date.now() - tItem,
-          iteration: iter + 1, dataRowIndex: row ? iter : undefined, dataRow: row
+          iteration: pass.iteration, dataRowIndex: pass.dataRowIndex, dataRow: pass.row
         });
         if (res.error) report.errors++;
         else { report.passed += passed; report.failed += failedTests; }
@@ -262,14 +282,101 @@ export class CollectionRunner {
   }
 }
 
+export function itemFailed(item: RunnerItemResult): boolean {
+  const testsFailed = (item.tests || []).some(test => !test.pass);
+  const httpFail = !(item.tests || []).length && !!item.result.response && item.result.response.status >= 400;
+  return !!item.result.error || testsFailed || httpFail;
+}
+
 export function failedRequestIds(report: RunnerRunReport): string[] {
-  const ids: string[] = [];
+  return [...new Set(report.items.filter(itemFailed).map(item => item.requestId))];
+}
+
+/** Data-file iterations in order. Undefined when the run did not use a data file. */
+export function dataIterations(report: RunnerRunReport): { iteration: number; items: RunnerItemResult[] }[] | undefined {
+  if (!report.items.some(item => item.dataRow)) return undefined;
+  const groups = new Map<number, RunnerItemResult[]>();
   for (const item of report.items) {
-    const testsFailed = (item.tests || []).some(test => !test.pass);
-    const httpFail = !(item.tests || []).length && !!item.result.response && item.result.response.status >= 400;
-    if (item.result.error || testsFailed || httpFail) ids.push(item.requestId);
+    const n = item.iteration ?? 1;
+    const list = groups.get(n) || [];
+    list.push(item);
+    groups.set(n, list);
   }
-  return [...new Set(ids)];
+  return [...groups.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([iteration, items]) => ({ iteration, items }));
+}
+
+/** Failed requests, plus the data rows to send again when the run used a data file. */
+export function failedRerunPlan(report: RunnerRunReport): { requestIds: string[]; items?: RerunItem[] } {
+  const failed = report.items.filter(itemFailed);
+  const requestIds = [...new Set(failed.map(item => item.requestId))];
+  if (!failed.some(item => item.dataRow)) return { requestIds };
+  return {
+    requestIds,
+    items: failed.map(item => ({
+      requestId: item.requestId,
+      dataRow: item.dataRow ? { ...item.dataRow } : undefined
+    }))
+  };
+}
+
+interface RunPass {
+  row?: Record<string, string>;
+  requests: TLRequest[];
+  iteration: number;
+  dataRowIndex?: number;
+}
+
+function planPasses(
+  selected: TLRequest[],
+  order: TLRequest[],
+  dataRows: Record<string, string>[] | undefined,
+  onlyItems: RerunItem[] | undefined,
+  iterationCount: number
+): RunPass[] {
+  if (onlyItems?.length) {
+    const passes: RunPass[] = [];
+    for (const item of onlyItems) {
+      const req = order.find(candidate => candidate.id === item.requestId);
+      if (!req) continue;
+      const iteration = passes.length + 1;
+      passes.push({
+        row: item.dataRow,
+        requests: [req],
+        iteration,
+        dataRowIndex: item.dataRow ? iteration - 1 : undefined
+      });
+    }
+    return passes;
+  }
+  const iterations = dataRows ? dataRows.length : Math.max(1, iterationCount);
+  const passes: RunPass[] = [];
+  for (let iter = 0; iter < iterations; iter++) {
+    passes.push({
+      row: dataRows?.[iter],
+      requests: selected,
+      iteration: iter + 1,
+      dataRowIndex: dataRows ? iter : undefined
+    });
+  }
+  return passes;
+}
+
+/** Environment and collection values, then the data row on top. The row is not written into `session`. */
+function viewVars(
+  session: Map<string, string>,
+  inherited: { key: string; value: string; enabled?: boolean }[],
+  row?: Record<string, string>
+): Map<string, string> {
+  const layered = varsWithInheritance(session, inherited);
+  if (!row) return layered;
+  const next = new Map(layered);
+  for (const [key, value] of Object.entries(row)) {
+    if (!key) continue;
+    next.set(key, value ?? '');
+  }
+  return next;
 }
 
 function absorbVars(target: Map<string, string>, result: ScriptContextResult): void {

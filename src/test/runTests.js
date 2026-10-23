@@ -957,6 +957,7 @@ async function main() {
 
   await require('./runnerCli')(test);
   await require('./extracts')(test);
+  await require('./dataRows')(test);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) {

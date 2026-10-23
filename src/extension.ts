@@ -6,7 +6,8 @@ import { VarEngine } from './vars';
 import { CookieJar, KeyValueStore, SendOptions, loadTlsSettings, oauth2CacheKey, oauth2ClientCredentials, oauth2Password, oauth2AuthorizationCode, sendRequest, serializeOAuth2Cache, TlsSettings } from './sender';
 import { parseCurl, requestToCurl } from './curl';
 import { exportToPostmanV21 } from './postman-import';
-import { CollectionRunner, RunnerRunReport } from './runner';
+import { CollectionRunner, RerunItem, RunnerRunReport } from './runner';
+import { loadDataRows } from './dataFile';
 import { prepareRequest, varsWithInheritance } from './inherit';
 import { evaluateSavedAssertions } from './assertions';
 import { checkContract, contractAssertionRows, loadOpenApiText, resolveSpecPath, specPathForStorage } from './contract';
@@ -850,41 +851,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     // Pro gate when the collection contains non-HTTP requests
     if (collectionHasNonHttp(col) && !await requirePro(ctx, getLicenseState, 'WebSocket/SSE/gRPC collection runs')) return;
 
-    const iterationsStr = await vscode.window.showInputBox({
-      prompt: 'Number of iterations', value: '1',
-      validateInput: (v: string) => (/^\d+$/.test(v) && Number(v) > 0) ? undefined : 'Enter a positive integer'
-    });
-    if (!iterationsStr) return;
-    const delayStr = await vscode.window.showInputBox({ prompt: 'Delay between requests (ms)', value: '0' });
-    const iterations = Number(iterationsStr);
-    const delayMs = Math.max(0, Number(delayStr || 0));
-
-    // Optional data-driven run (Pro): CSV/JSON rows, one iteration per row.
-    let dataRows: Record<string, string>[] | undefined;
-    const useData = await vscode.window.showQuickPick(['No — fixed iterations', 'Yes — pick CSV/JSON data file (Pro)'], {
-      placeHolder: 'Data-driven run?'
-    });
-    if (useData?.startsWith('Yes')) {
-      if (!await requirePro(ctx, getLicenseState, 'Data-driven collection runs')) return;
-      const picked = await vscode.window.showOpenDialog({
-        canSelectMany: false, title: 'Select CSV or JSON data file',
-        filters: { Data: ['csv', 'json'] }
-      });
-      if (!picked?.[0]) return;
-      try {
-        const { loadDataRows } = await import('./dataFile');
-        dataRows = await loadDataRows(picked[0].fsPath);
-        if (!dataRows.length) {
-          vscode.window.showErrorMessage('Data file has no rows.');
-          return;
-        }
-      } catch (e: any) {
-        vscode.window.showErrorMessage(`Could not read data file: ${e.message}`);
-        return;
-      }
-    }
-
-    await executeRun(col, col.root, { iterations, delayMs, dataRows });
+    const runOpts = await promptRunOptions();
+    if (!runOpts) return;
+    await executeRun(col, col.root, runOpts);
   }));
 
   ctx.subscriptions.push(vscode.commands.registerCommand('puffin.runFolder', async (arg?: any) => {
@@ -892,15 +861,73 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     const found = id ? store.findFolder(id) : undefined;
     if (!found) return;
     if (collectionHasNonHttp(found.col) && !await requirePro(ctx, getLicenseState, 'WebSocket/SSE/gRPC collection runs')) return;
-    await executeRun(found.col, found.folder, { iterations: 1, delayMs: 0 });
+    const runOpts = await promptRunOptions();
+    if (!runOpts) return;
+    await executeRun(found.col, found.folder, runOpts);
   }));
+
+  ctx.subscriptions.push(vscode.commands.registerCommand('puffin.runRequest', async (arg?: any) => {
+    const id = typeof arg === 'string' ? arg : arg?.node?.id || arg?.req?.id;
+    const found = id ? store.findRequest(id) : undefined;
+    if (!found) return;
+    const protocol = found.req.protocol || 'http';
+    if (protocol !== 'http' && !await requirePro(ctx, getLicenseState, `${protocolLabel(protocol)} requests`)) return;
+    const runOpts = await promptRunOptions();
+    if (!runOpts) return;
+    await executeRun(found.col, found.col.root, {
+      ...runOpts,
+      onlyIds: [found.req.id],
+      label: `${found.col.name} / ${found.req.name}`
+    });
+  }));
+
+  async function promptRunOptions(): Promise<{ iterations: number; delayMs: number; dataRows?: Record<string, string>[] } | undefined> {
+    const iterationsStr = await vscode.window.showInputBox({
+      prompt: 'Number of iterations', value: '1',
+      validateInput: (v: string) => (/^\d+$/.test(v) && Number(v) > 0) ? undefined : 'Enter a positive integer'
+    });
+    if (!iterationsStr) return undefined;
+    const delayStr = await vscode.window.showInputBox({ prompt: 'Delay between requests (ms)', value: '0' });
+    const iterations = Number(iterationsStr);
+    const delayMs = Math.max(0, Number(delayStr || 0));
+
+    // Same Pro gate as before: fixed iterations stay available; the data file does not.
+    const useData = await vscode.window.showQuickPick(['No — fixed iterations', 'Yes — pick CSV/JSON data file (Pro)'], {
+      placeHolder: 'Data-driven run?'
+    });
+    if (!useData?.startsWith('Yes')) return { iterations, delayMs };
+    if (!await requirePro(ctx, getLicenseState, 'Data-driven runs')) return undefined;
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: false, title: 'Select CSV or JSON data file',
+      filters: { Data: ['csv', 'json'] }
+    });
+    if (!picked?.[0]) return undefined;
+    try {
+      const dataRows = await loadDataRows(picked[0].fsPath);
+      if (!dataRows.length) {
+        vscode.window.showErrorMessage('Data file has no rows.');
+        return undefined;
+      }
+      return { iterations, delayMs, dataRows };
+    } catch (e: any) {
+      vscode.window.showErrorMessage(`Could not read data file: ${e.message}`);
+      return undefined;
+    }
+  }
 
   async function executeRun(
     col: TLCollection,
     folder: TLFolder,
-    opts: { iterations: number; delayMs: number; dataRows?: Record<string, string>[]; onlyIds?: string[] }
+    opts: {
+      iterations: number;
+      delayMs: number;
+      dataRows?: Record<string, string>[];
+      onlyIds?: string[];
+      onlyItems?: RerunItem[];
+      label?: string;
+    }
   ): Promise<void> {
-    const label = folder.id === col.root.id ? col.name : `${col.name} / ${folder.name}`;
+    const label = opts.label || (folder.id === col.root.id ? col.name : `${col.name} / ${folder.name}`);
     let tls: TlsSettings | undefined;
     try { tls = await readTls(); } catch (e: any) {
       vscode.window.showErrorMessage(e.message || String(e));
@@ -930,7 +957,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
             resolved, secretGet, opts.iterations, opts.delayMs,
             {
               iterationCount: opts.iterations, delayMs: opts.delayMs, dataRows: opts.dataRows,
-              onlyRequestIds: opts.onlyIds, collection: col,
+              onlyRequestIds: opts.onlyIds, onlyItems: opts.onlyItems, collection: col,
               contract: contractDoc ? { document: contractDoc } : undefined,
               onScriptVars: async (envId, setVars, unsetVars, setGlobals) => {
                 await persistScriptVars(envId, { ...setVars, ...(setGlobals || {}) }, unsetVars);
@@ -943,7 +970,15 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
           for (const item of report.items) {
             await pushHistoryById(item.requestId, item.result, col);
           }
-          showRunnerReport(report, ids => { void executeRun(col, folder, { iterations: 1, delayMs: 0, onlyIds: ids }); });
+          showRunnerReport(report, (ids, items) => {
+            void executeRun(col, folder, {
+              iterations: 1,
+              delayMs: 0,
+              onlyIds: items?.length ? undefined : ids,
+              onlyItems: items?.length ? items : undefined,
+              label
+            });
+          });
           if (report.failed > 0 || report.errors > 0) {
             vscode.window.showWarningMessage(`Runner finished with failures (${report.failed} failed assertions, ${report.errors} errors).`);
           } else {

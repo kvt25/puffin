@@ -10,16 +10,23 @@ export async function loadDataRows(filePath: string): Promise<Record<string, str
 }
 
 export function parseJsonRows(raw: string): Record<string, string>[] {
-  const parsed = JSON.parse(raw);
+  const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
   const arr = Array.isArray(parsed) ? parsed : [parsed];
   return arr.map((row: any, i: number) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) {
       throw new Error(`Data row ${i} must be an object of key/value pairs.`);
     }
     const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(row)) out[String(k)] = v == null ? '' : String(v);
+    for (const [k, v] of Object.entries(row)) out[String(k)] = jsonCell(v);
     return out;
   });
+}
+
+function jsonCell(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try { return JSON.stringify(value); } catch { return String(value); }
 }
 
 /** Minimal RFC4180-ish CSV: header row + comma separated, double-quote escaping. */

@@ -299,6 +299,11 @@
         "category": "Puffin"
       },
       {
+        "command": "puffin.runRequest",
+        "title": "Run Request",
+        "category": "Puffin"
+      },
+      {
         "command": "puffin.exportHttp",
         "title": "Export as .http",
         "category": "Puffin"
