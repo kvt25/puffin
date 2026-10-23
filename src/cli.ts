@@ -7,7 +7,7 @@
 //     [--data rows.csv|rows.json] [--iterations N] [--delay ms]
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
 //     [--data-file ./puffin-data.json|--data-dir ./puffin-data]
-//     [--junit report.xml] [--json report.json]
+//     [--junit report.xml] [--json report.json] [--html-report report.html]
 //     [--contract [openapi.json]]
 //     [--snapshot] [--update-snapshots]
 //     [--license-key TL-...]  (or PUFFIN_LICENSE env)
@@ -25,6 +25,7 @@ import { VarEngine } from './vars';
 import { CookieJar, KeyValueStore, loadTlsSettings } from './sender';
 import { CollectionRunner, RunnerItemResult, RunnerRunReport } from './runner';
 import { loadDataRows } from './dataFile';
+import { reportToHtml } from './ciReportHtml';
 import { exitCodeFor, reportToJUnit, reportToJson, reportToSummary } from './runnerReportCli';
 import { captureSnapshot, folderHasSnapshot, headerNamesFor } from './snapshot';
 import { RunHistoryStore, RUN_HISTORY_FILENAME, clampRunHistoryLimit, formatHealthReport } from './runHistory';
@@ -106,6 +107,7 @@ Options:
   --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
   --json <path>            Write JSON report
+  --html-report <path>     Write one self-contained HTML report
   --run-history <path>     Record run history (default: <data-dir>/run-history.json)
   --run-history-limit <n>  Results kept per request (default 50)
   --report-flaky           Print flaky and slow requests (does not change the exit code)
@@ -171,6 +173,7 @@ async function main(): Promise<number> {
   const insecure = hasFlag(argv, ['--insecure', '-k']);
   const junitPath = argValue(argv, ['--junit']);
   const jsonPath = argValue(argv, ['--json']);
+  const htmlReportPath = argValue(argv, ['--html-report']);
   const reportFlaky = hasFlag(argv, ['--report-flaky']);
   const compareSnapshots = hasFlag(argv, ['--snapshot']);
   const updateSnapshots = hasFlag(argv, ['--update-snapshots']);
@@ -342,6 +345,17 @@ async function main(): Promise<number> {
           contract: item.result.contract
         }
       })));
+    }
+    if (htmlReportPath) {
+      const health = runHistory.enabled
+        ? runHistory.reportFor(report.items.map(item => ({ requestId: item.requestId, name: item.name })))
+        : undefined;
+      await fs.promises.mkdir(path.dirname(path.resolve(htmlReportPath)), { recursive: true });
+      await fs.promises.writeFile(path.resolve(htmlReportPath), reportToHtml(report, {
+        health,
+        historyRecorded: runHistory.enabled,
+        secrets: Object.values(secretsMap).filter((value): value is string => typeof value === 'string')
+      }), 'utf8');
     }
     if (updateSnapshots) await updatePinnedSnapshots(store, report);
     // eslint-disable-next-line no-console
