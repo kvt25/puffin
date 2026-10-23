@@ -8,6 +8,7 @@
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
 //     [--data-file ./puffin-data.json|--data-dir ./puffin-data]
 //     [--junit report.xml] [--json report.json]
+//     [--contract [openapi.json]]
 //     [--license-key TL-...]  (or PUFFIN_LICENSE env)
 // Env:
 //   PUFFIN_DATA / PUFFIN_DATA_DIR, PUFFIN_LICENSE,
@@ -26,6 +27,7 @@ import { loadDataRows } from './dataFile';
 import { exitCodeFor, reportToJUnit, reportToJson, reportToSummary } from './runnerReportCli';
 import { RunHistoryStore, RUN_HISTORY_FILENAME, clampRunHistoryLimit, formatHealthReport } from './runHistory';
 import { validateViaWorker, validateOfflineDevKey } from './licenseCore';
+import { loadOpenApiText, resolveSpecPath } from './contract';
 
 class FileKeyValueStore implements KeyValueStore {
   constructor(private readonly file: string) {}
@@ -61,6 +63,20 @@ function hasFlag(args: string[], names: string[]): boolean {
   return args.some(a => names.includes(a));
 }
 
+/** `--contract` uses the collection link. `--contract <file>` and `--contract=<file>` pick a document. */
+function contractArg(args: string[]): { enabled: boolean; file?: string } {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--contract') {
+      const next = args[i + 1];
+      if (next && !next.startsWith('--')) return { enabled: true, file: next };
+      return { enabled: true };
+    }
+    if (arg.startsWith('--contract=')) return { enabled: true, file: arg.slice('--contract='.length) };
+  }
+  return { enabled: false };
+}
+
 function printHelp(): void {
   // eslint-disable-next-line no-console
   console.log(`puffin (Pro) — collection runner for CI
@@ -89,11 +105,13 @@ Options:
   --run-history <path>     Record run history (default: <data-dir>/run-history.json)
   --run-history-limit <n>  Results kept per request (default 50)
   --report-flaky           Print flaky and slow requests (does not change the exit code)
+  --contract [<file>]      Fail when responses drift from an OpenAPI 3 spec.
+                           Omit the file to use the spec linked on the collection.
   --license-key <key>      Pro license key (or PUFFIN_LICENSE)
   --worker-url <url>       License worker URL (or PUFFIN_WORKER_URL)
   -h, --help               Show this help
 
-Exit code is 1 when any assertion fails or any request errors.
+Exit code is 1 when any assertion fails, any request errors, or --contract finds drift.
 --report-flaky never changes that code.`);
 }
 
@@ -145,6 +163,7 @@ async function main(): Promise<number> {
   const jsonPath = argValue(argv, ['--json']);
   const reportFlaky = hasFlag(argv, ['--report-flaky']);
   const runHistoryLimit = clampRunHistoryLimit(argValue(argv, ['--run-history-limit']));
+  const contractSel = contractArg(argv);
   const licenseKey = argValue(argv, ['--license-key']) || process.env.PUFFIN_LICENSE || '';
   const workerUrl = argValue(argv, ['--worker-url']) || process.env.PUFFIN_WORKER_URL || '';
 
@@ -230,6 +249,25 @@ async function main(): Promise<number> {
     }
   }
 
+  let contractDoc: any | undefined;
+  if (contractSel.enabled) {
+    const spec = contractSel.file || col.openapi?.path;
+    if (!spec) {
+      // eslint-disable-next-line no-console
+      console.error('Missing OpenAPI spec. Pass --contract <file> or link a spec on the collection.');
+      return 2;
+    }
+    const anchor = dataDir || path.dirname(path.resolve(dataFilePath));
+    const abs = resolveSpecPath(spec, [process.cwd(), anchor]);
+    try {
+      contractDoc = loadOpenApiText(await fs.promises.readFile(abs, 'utf8'));
+    } catch (e: any) {
+      // eslint-disable-next-line no-console
+      console.error(`OpenAPI spec: ${e.message || e}`);
+      return 2;
+    }
+  }
+
   const runner = new CollectionRunner();
   const onSigint = () => runner.abort();
   process.on('SIGINT', onSigint);
@@ -257,6 +295,7 @@ async function main(): Promise<number> {
       resolved, secretGet, iterations, delayMs,
       {
         iterationCount: iterations, delayMs, dataRows, collection: col,
+        contract: contractDoc ? { document: contractDoc } : undefined,
         onScriptVars: async (env, setVars, unsetVars, setGlobals) => {
           const merged = { ...setVars, ...(setGlobals || {}) };
           if (!env) return;
@@ -279,7 +318,6 @@ async function main(): Promise<number> {
       await fs.promises.writeFile(path.resolve(jsonPath), reportToJson(report), 'utf8');
     }
     if (runHistory.enabled) {
-      const examples = exampleIndex(col.root);
       await runHistory.recordAll(report.items.map(item => ({
         requestId: item.requestId,
         observation: {
@@ -287,8 +325,7 @@ async function main(): Promise<number> {
           durationMs: item.result.response?.timeMs ?? item.durationMs,
           error: item.result.error,
           tests: item.tests,
-          examples: examples.get(item.requestId),
-          responseBody: item.result.response?.bodyText
+          contract: item.result.contract
         }
       })));
     }
@@ -312,18 +349,6 @@ function resolveRunHistoryPath(dataDir: string, explicit: string | undefined): s
   if (fromEnv) return path.resolve(fromEnv);
   if (dataDir.trim()) return path.join(path.resolve(dataDir), RUN_HISTORY_FILENAME);
   return undefined;
-}
-
-function exampleIndex(folder: TLFolder): Map<string, { status?: number; body?: string; createdAt?: number }[]> {
-  const map = new Map<string, { status?: number; body?: string; createdAt?: number }[]>();
-  const walk = (node: TLFolder) => {
-    for (const child of node.children) {
-      if (isFolder(child)) walk(child);
-      else if (child.examples?.length) map.set(child.id, child.examples);
-    }
-  };
-  walk(folder);
-  return map;
 }
 
 function findFolderByName(folder: TLFolder, name: string): TLFolder | undefined {

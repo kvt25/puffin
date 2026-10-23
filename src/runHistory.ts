@@ -18,7 +18,7 @@ export const SLOW_RATIO = 2;
 export const SLOW_ABSOLUTE_MS = 200;
 export const MAX_ASSERTION_NAME = 120;
 export const MAX_FAILED_ASSERTIONS = 32;
-export const MAX_CONTRACT_KEY_DRIFT = 20;
+export const MAX_CONTRACT_DRIFT = 999;
 
 export const RUN_HISTORY_ENTRY_KEYS = [
   'at', 'status', 'durationMs', 'pass', 'failedAssertions', 'contractDrift'
@@ -39,9 +39,11 @@ export interface RunObservation {
   durationMs?: number;
   error?: string;
   tests?: { name?: unknown; pass?: unknown; error?: unknown }[];
-  examples?: { status?: number; body?: string; createdAt?: number }[];
-  /** Used only to count contract drift. Never written. */
-  responseBody?: string;
+  /**
+   * OpenAPI check from the send. Only `findings.length` is stored.
+   * Finding text and response bodies are not copied.
+   */
+  contract?: { matched?: boolean; error?: string; findings?: unknown[] };
 }
 
 export interface RunHealth {
@@ -117,19 +119,10 @@ export function assessRunHealth(entries: { pass: boolean; durationMs: number }[]
   };
 }
 
-export function countContractDrift(
-  examples: { status?: number; body?: string; createdAt?: number }[] | undefined,
-  actual: { status?: number; body?: string } | undefined
-): number {
-  const example = newestExample(examples);
-  if (!example || !actual) return 0;
-  if (typeof actual.status !== 'number' || !Number.isFinite(actual.status)) return 0;
-  let drift = 0;
-  if (typeof example.status === 'number' && Number.isFinite(example.status) && Math.trunc(example.status) !== Math.trunc(actual.status)) {
-    drift += 1;
-  }
-  drift += missingKeyCount(example.body, actual.body);
-  return Math.min(drift, 1 + MAX_CONTRACT_KEY_DRIFT);
+export function contractDriftCount(check: RunObservation['contract']): number {
+  if (!check || check.error || check.matched === false) return 0;
+  if (!Array.isArray(check.findings)) return 0;
+  return Math.min(check.findings.length, MAX_CONTRACT_DRIFT);
 }
 
 export function buildRunHistoryEntry(observation: RunObservation, nowMs = Date.now()): RunHistoryEntry {
@@ -151,9 +144,7 @@ export function buildRunHistoryEntry(observation: RunObservation, nowMs = Date.n
     : hasTests
       ? !anyFail
       : status >= 200 && status < 400;
-  const contractDrift = observation.error
-    ? 0
-    : countContractDrift(observation.examples, { status: observation.status, body: observation.responseBody });
+  const contractDrift = observation.error ? 0 : contractDriftCount(observation.contract);
   const at = typeof observation.at === 'number' && Number.isFinite(observation.at) ? Math.trunc(observation.at) : nowMs;
   return {
     at,
@@ -368,47 +359,6 @@ function copyEntry(entry: RunHistoryEntry): RunHistoryEntry {
   return { ...entry, failedAssertions: [...entry.failedAssertions] };
 }
 
-function newestExample(
-  examples: { status?: number; body?: string; createdAt?: number }[] | undefined
-): { status?: number; body?: string; createdAt?: number } | undefined {
-  if (!examples?.length) return undefined;
-  let best = examples[0];
-  let bestAt = typeof best?.createdAt === 'number' ? best.createdAt : Number.NEGATIVE_INFINITY;
-  for (const example of examples.slice(1)) {
-    const at = typeof example?.createdAt === 'number' ? example.createdAt : Number.NEGATIVE_INFINITY;
-    if (at >= bestAt) {
-      best = example;
-      bestAt = at;
-    }
-  }
-  return best;
-}
-
-function missingKeyCount(exampleBody: string | undefined, actualBody: string | undefined): number {
-  const expected = jsonObjectKeys(exampleBody);
-  const actual = jsonObjectKeys(actualBody);
-  if (!expected || !actual) return 0;
-  const have = new Set(actual);
-  let missing = 0;
-  for (const key of expected) {
-    if (have.has(key)) continue;
-    missing++;
-    if (missing >= MAX_CONTRACT_KEY_DRIFT) break;
-  }
-  return missing;
-}
-
-function jsonObjectKeys(text: string | undefined): string[] | undefined {
-  if (typeof text !== 'string' || !text.trim()) return undefined;
-  try {
-    const value = JSON.parse(text);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-    return Object.keys(value);
-  } catch {
-    return undefined;
-  }
-}
-
 function assertionName(name: unknown): string | undefined {
   if (typeof name !== 'string') return undefined;
   const trimmed = name.replace(/[\r\n\t]+/g, ' ').trim();
@@ -466,7 +416,7 @@ function sanitizeStoredEntry(raw: unknown): { entry: RunHistoryEntry; dropped: b
 function sanitizeDrift(value: unknown): number {
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.min(1 + MAX_CONTRACT_KEY_DRIFT, Math.trunc(n));
+  return Math.min(MAX_CONTRACT_DRIFT, Math.trunc(n));
 }
 
 async function fileExists(file: string): Promise<boolean> {

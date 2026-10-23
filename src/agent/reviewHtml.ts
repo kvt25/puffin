@@ -160,7 +160,7 @@ function render(state) {
     const checks = el('textarea', {
       'data-case': item.caseKey,
       'data-field': 'checksText',
-      placeholder: 'exists /id\ntype /name string\nequals /n 1'
+      placeholder: 'exists /id\\ntype /name string\\nequals /n 1'
     }, [item.checksText || '']);
     [name, method, url, headers, query, bodyMode, body, auth, expected, checks].forEach(function (control) {
       control.addEventListener('change', function () { postCase(item.caseKey); });

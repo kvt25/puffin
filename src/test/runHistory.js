@@ -10,7 +10,7 @@ module.exports = async function runHistoryTests(test) {
   console.log('\n== run history ==');
   const {
     RunHistoryStore, buildRunHistoryEntry, assessRunHealth, assessSlow, countPassFlips,
-    countContractDrift, clampRunHistoryLimit, formatHealthReport, RUN_HISTORY_ENTRY_KEYS,
+    contractDriftCount, clampRunHistoryLimit, formatHealthReport, RUN_HISTORY_ENTRY_KEYS,
     FLAKY_MIN_FLIPS, SLOW_MIN_SAMPLES, SLOW_ABSOLUTE_MS
   } = require('../../out/runHistory');
   const { historySectionHtml, healthBadgeHtml } = require('../../out/runHistoryView');
@@ -73,26 +73,32 @@ module.exports = async function runHistoryTests(test) {
       durationMs: 12,
       tests: [{ name: 'status', pass: false, error: `body was ${secret}` }],
       responseBody: `{"id":1,"note":"${secret}"}`,
-      examples: [{ status: 201, body: `{"id":1,"name":"${secret}"}`, createdAt: 2 }],
       body: secret,
-      headers: { authorization: `Bearer ${secret}` }
+      headers: { authorization: `Bearer ${secret}` },
+      contract: {
+        matched: true,
+        findings: [
+          { path: '$.token', expected: '(not in spec)', actual: secret },
+          { path: '$.id', expected: 'present', actual: 'missing' }
+        ]
+      }
     });
     assert.strictEqual(failed.pass, false);
     assert.deepStrictEqual(failed.failedAssertions, ['status']);
     assert.strictEqual(failed.contractDrift, 2);
     assert.ok(!JSON.stringify(failed).includes(secret));
     assert.deepStrictEqual(Object.keys(failed).sort(), [...RUN_HISTORY_ENTRY_KEYS].sort());
-
-    const sameShape = countContractDrift(
-      [{ status: 200, body: '{"id":1,"name":"a"}', createdAt: 1 }],
-      { status: 200, body: '{"id":2,"name":"b"}' }
-    );
-    assert.strictEqual(sameShape, 0);
+    assert.strictEqual(contractDriftCount({ matched: false, findings: [{ actual: secret }] }), 0);
+    assert.strictEqual(contractDriftCount({ matched: true, error: 'bad spec', findings: [{ actual: secret }] }), 0);
     assert.strictEqual(buildRunHistoryEntry({ status: 200, durationMs: 5, tests: [{ name: 'ok', pass: true }] }).pass, true);
     assert.strictEqual(buildRunHistoryEntry({ status: 500, durationMs: 5, tests: [{ name: 'ok', pass: true }] }).pass, true);
     assert.strictEqual(buildRunHistoryEntry({ status: 404, durationMs: 5 }).pass, false);
     assert.strictEqual(buildRunHistoryEntry({ status: 200, durationMs: 5 }).pass, true);
-    assert.strictEqual(buildRunHistoryEntry({ error: 'nope', status: 200, durationMs: 5, examples: [{ status: 200, body: '{"a":1}' }], responseBody: '{}' }).contractDrift, 0);
+    assert.strictEqual(buildRunHistoryEntry({
+      error: 'nope', status: 200, durationMs: 5,
+      contract: { matched: true, findings: [{ actual: secret }] },
+      responseBody: secret
+    }).contractDrift, 0);
     const unnamed = buildRunHistoryEntry({
       status: 200,
       durationMs: 1,
@@ -101,14 +107,11 @@ module.exports = async function runHistoryTests(test) {
     assert.strictEqual(unnamed.pass, false);
     assert.deepStrictEqual(unnamed.failedAssertions, []);
     assert.ok(!JSON.stringify(unnamed).includes(secret));
-    const newest = countContractDrift(
-      [
-        { status: 500, body: '{"a":1}', createdAt: 1 },
-        { status: 200, body: '{"a":1,"b":2}', createdAt: 9 }
-      ],
-      { status: 200, body: '{"a":1}' }
-    );
-    assert.strictEqual(newest, 1);
+    assert.ok(!JSON.stringify(buildRunHistoryEntry({
+      status: 200,
+      durationMs: 5,
+      contract: { matched: true, findings: [{ actual: secret, expected: secret }] }
+    })).includes(secret));
   });
 
   await test('flaky needs two flips inside the last 10 runs', () => {
@@ -152,8 +155,8 @@ module.exports = async function runHistoryTests(test) {
       at: 1,
       status: 200,
       durationMs: 15,
-      responseBody: '{"id":1}',
-      examples: [{ status: 200, body: `{"id":1,"password":"${secret}"}`, createdAt: 1 }],
+      responseBody: secret,
+      contract: { matched: true, findings: [{ path: '$.token', expected: '(not in spec)', actual: secret }] },
       tests: [{ name: 'status', pass: false, error: secret }],
       body: secret,
       authorization: `Bearer ${secret}`
@@ -348,7 +351,7 @@ async function runCliProof(test, secret) {
       assert.ok(flaky.every(entry => !JSON.stringify(entry).includes('body')));
       const slow = saved.requests['slow-list'];
       assert.ok(slow.every(entry => entry.pass));
-      assert.ok(slow.some(entry => entry.contractDrift >= 1));
+      assert.ok(slow.every(entry => entry.contractDrift === 0));
     });
   } finally {
     await new Promise(resolve => server.close(resolve));
