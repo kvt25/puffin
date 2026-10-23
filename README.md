@@ -34,7 +34,7 @@ Product screenshots are not in this release yet. Capture the real VS Code UI and
 
 - **WebSocket / SSE / gRPC** request types in the same editor (Protocol tab)
 - **Git-native storage**: per-collection JSON files with clean diffs (`Puffin: Migrate to Git-Native Multi-File Storage`)
-- **CLI + CI**: `puffin run` with JUnit/JSON reports and exit codes. `puffin send` to any host other than localhost, 127.0.0.1, or ::1
+- **CLI + CI**: `puffin run` with JUnit, JSON, and HTML reports and exit codes. `puffin send` to any host other than localhost, 127.0.0.1, or ::1
 - **Data-driven runs**: CSV/JSON rows in the runner and CLI
 - **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0, and check live responses for contract drift
 - **BYOK AI**: explain responses, generate `pm.test` assertions with your own key (OpenAI-compatible or Anthropic)
@@ -61,6 +61,7 @@ The only calls Puffin makes off the machine are license validation, when you act
 - **Body**: JSON · XML · Text · Form URL-encoded · Multipart form (text or file) · GraphQL · Binary file
 - Resolved URL and header preview, with a count of undefined `{{variables}}` next to Send
 - Auto `Content-Type` per body mode; pretty-printed JSON responses; raw/headers/timeline views
+- **Pin snapshot** stores one known-good response on the request (status, selected headers, body) in `puffin-data.json`. The response **Diff** view lists added, removed, and changed JSON paths. Ignore volatile fields with one path per line (`$.timestamp`, `$.data[*].id`). `content-type` is compared unless you list other headers
 - Response pane **below or to the right** of the request editor (`puffin.responseLayout`, or Bottom / Right in the request chrome)
 
 ### Environments
@@ -71,12 +72,19 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Dynamic variables: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`
 
 ### Auth (all built in)
+
+The request **Auth** tab sets auth for that request. **Inherit from parent or environment** uses the nearest folder, then the collection, then the environment for the send (the collection's linked environment, otherwise the active one). Set that fallback on the environment's Inherited auth section.
+
 - Basic · Bearer token
-- **OAuth 2**: authorization code (opens browser, local loopback callback), client credentials, password grants. **Get New Access Token** stores the token in Secret Storage for that request. Send adds `Authorization: Bearer` and refreshes it from the refresh URL (or the token URL) when it expires
-- **Inherit from parent** uses the nearest collection or folder auth
-- **Hawk** (sha256/sha1)
-- **Digest** (MD5 / SHA, qop=auth)
-- **NTLM** (NTLMv2 handshake)
+- **OAuth 2 client credentials** — token URL, client id, client secret, scope, and an optional audience. Send fetches a token, caches it, refreshes it about a minute before `expires_in`, and sets `Authorization: Bearer`. **Get New Access Token** fetches on demand
+- **OAuth 2 authorization code (PKCE)** — auth URL, token URL, client id, optional client secret and scope. **Get New Access Token** opens the browser from VS Code and uses S256 PKCE. The redirect is loopback `http://127.0.0.1` (`puffin.oauth2CallbackPort`, default 53990) or the VS Code URI handler `vscode://kienvo.puffin/oauth2`. The refresh token stays in VS Code Secret Storage and is refreshed automatically. This grant is editor-only
+- **OAuth 2 password** grant is on the same form
+- **AWS SigV4** — access key id, secret access key, optional session token, region, and service. Each request is signed (`Authorization: AWS4-HMAC-SHA256`)
+- **Hawk** (sha256/sha1) · **Digest** (MD5 / SHA, qop=auth) · **NTLM** (NTLMv2)
+
+Client secrets, passwords, bearer tokens, refresh tokens, and AWS secret keys are `{{variables}}` from the environment (including existing secret variables) or VS Code Secret Storage. A value you type is moved to Secret Storage on save. `puffin-data.json` keeps `secret:<id>`, not the secret. Copy as code still replaces those values with `<SECRET>`.
+
+`puffin run`, `puffin send`, and `puffin_runRequest` perform client credentials (including cache and refresh) and SigV4, including auth inherited from a folder, the collection, or the environment. They do not open a browser for authorization code. CLI secrets come from `{{variables}}` or `PUFFIN_SECRETS_FILE`. Agent and `puffin send --json` results replace Authorization and those auth secrets with `<SECRET>`.
 
 ### Scripts (Postman-compatible flavor)
 - **Pre-request** and **Tests** tabs per request, sandboxed in a Node `vm` isolate (no `require`, no `process`, 3s timeout)
@@ -84,7 +92,7 @@ The only calls Puffin makes off the machine are license validation, when you act
 - `pm.test('name', () => { ... })` + chai-style `pm.expect(...)`: `.to.have.status(200)`, `.to.eql`, `.to.have.property`, `.not`, etc.
 - Variables set in pre-request scripts flow into the request and are saved on the active or linked environment. `pm.environment.unset` removes the key. Secret-looking keys and existing secret keys are written to Secret Storage
 - No-code **assertions** (expected status, JSON Pointer `exists` / `type` / `equals`) live next to test scripts and run on send, in the runner, and in `puffin run`
-- No-code **extracts**: click a Pretty JSON value or a response header and choose Save as variable. The JSON path or header name is stored on the request and refreshed into the active environment or the collection on every send, folder run, and `puffin run`
+- No-code **extracts**: in Pretty JSON or response headers, click a value and choose Save as variable. Name it and pick Active environment or Collection. The JSON path or header name is stored on the request and refreshed there on every send, folder run, and `puffin run`
 - Test assertions show per-request pass/fail
 - Pro: **✨ Gen tests** button generates assertions from the last response with your AI key
 
@@ -92,18 +100,18 @@ The only calls Puffin makes off the machine are license validation, when you act
 - Run a request, folder, or collection, with N iterations and inter-request delay
 - Progress with cancellation; variables set by scripts, and values copied by extracts, persist across requests in a run and are saved to the environment or the collection
 - HTML report: per-request status/time/size, assertion results, script logs, response bodies, **Flaky** / **Slow** badges, and **Re-run failed**. A data-driven run is an iteration table; click a row for that iteration's request and response. Re-run failed sends the failed rows again
-- **Run history** (sends, folder runs, collection runs, and `puffin run`) keeps the last 50 results per request outside `puffin-data.json`. Each data-file row is one entry. The History tab draws a duration sparkline and pass/fail dots. A request is **Flaky** after two or more pass/fail flips in the last 10 runs, and **Slow** when the latest duration is above twice its recent median and above 200ms. `Puffin: Clear Run History` deletes that file. `puffin.runHistoryLimit` changes the cap (1–500)
-- Pro: **data-driven runs** — pick a CSV (header row) or JSON array. Each row is one iteration. Its columns win over environment and collection variables for that iteration only and are not saved. Extracts and scripts still chain to later requests in the same iteration
+- **Run history** (sends, folder runs, collection runs, and `puffin run`) keeps the last 50 results per request outside `puffin-data.json`. Each data-file row is one entry. The History tab draws a duration sparkline and pass/fail dots. A request is **Flaky** after two or more pass/fail flips in the last 10 runs, and **Slow** when the latest duration is above twice its recent median and above 200ms. Those badges show on the request in the collection tree, in the runner report, and on the History tab. `Puffin: Clear Run History` deletes that file. `puffin.runHistoryLimit` changes the cap (1–500)
+- Pro: **data-driven runs** — a run asks for an iteration count and a delay, then a fixed count or a CSV (header row) or JSON file. Each row is one iteration. Its columns win over environment and collection variables for that iteration only and are not saved. Extracts and scripts still chain to later requests in the same iteration
 
 ### Agent drafts
-Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). `Puffin: Draft requests from changes` (and `puffin_draftFromChanges`) does the same from a git diff: it finds added or changed Spring, Express, and FastAPI routes, matches them to saved requests, and stages drafts. It does not call an AI provider. Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
+Language-model tools in the editor can read Puffin capabilities and local context, list requests and variable names (never values, bodies, or history), stage a `puffin.draftBundle.v1` bundle, and open the draft review panel (`Puffin: Show Agent Draft Review`). `Puffin: Draft requests from changes` (and `puffin_draftFromChanges`) does the same from a git diff: it finds added or changed Spring, Express, and FastAPI routes, matches them to saved requests, and stages drafts. Leave the git ref empty to diff the working tree against HEAD, or pass two dots (`main..feature`). Deleted routes are reported and not staged. It does not call an AI provider. Staging does not save the collection or send the request. You edit the draft, including its checks, then choose Apply and Run. Apply saves those checks as assertions on the request. The agent can then read review status and a redacted run result.
 
 ### Copilot and other editor agents
 The tools register without opening a `.http` file. `puffin_getCapabilities` tells the agent to do this:
 
 1. Find the request with `puffin_draftFromChanges` (git diff or ref range) or `puffin_listRequests`.
-2. Send it with `puffin_runRequest`. Pass the saved request id or the staged draft id, plus `env`, `variables`, `pathParams`, and `headers` for this call only. Puffin does not save those overrides. Localhost, 127.0.0.1, and ::1 send without an extra confirmation when `puffin.agent.autoAllowLocalhost` is true (the default). Any other host asks you to allow the send.
-3. Read status, timing, selected headers, the JSON body (capped at 32KB, `truncated` when the rest was cut), extracts, and assertions. Secrets are `<SECRET>`. `puffin_getRunResult` returns the same shape.
+2. Send it with `puffin_runRequest`. Pass the saved request id or the staged draft id, plus `env`, `variables`, `pathParams`, and `headers` for this call only. Puffin does not save those overrides. The send applies the request's auth, including inherited OAuth 2 client credentials (token fetch) and AWS SigV4. Authorization code with PKCE stays in the editor. Localhost, 127.0.0.1, and ::1 send without an extra confirmation when `puffin.agent.autoAllowLocalhost` is true (the default). Any other host asks you to allow the send.
+3. Read status, timing, selected headers, the JSON body (capped at 32KB, `truncated` when the rest was cut), extracts, and assertions. Secrets are `<SECRET>`, including Authorization and auth secrets. `puffin_getRunResult` returns the same shape.
 4. Query the database with the agent's own database tool, using ids from `extracts` or the JSON body. Puffin does not connect to a database.
 
 Copy this into `.github/copilot-instructions.md`:
@@ -114,14 +122,14 @@ Copy this into `.github/copilot-instructions.md`:
 When an API route changes, use Puffin's tools. Do not shell out to the Puffin CLI unless those tools are unavailable.
 
 1. Find the request with #puffinDraftFromChanges (git diff or ref range) or #puffinListRequests.
-2. Send it with #puffinRunRequest. Pass the saved request id or the staged draft id. Pass env, variables, pathParams, and headers for this call only. Puffin does not save them. Localhost may send immediately; other hosts ask the user to allow the send.
-3. Read status, timing, headers, body (capped, with truncated), extracts, and assertions. Secret values are <SECRET>.
+2. Send it with #puffinRunRequest. Pass the saved request id or the staged draft id. Pass env, variables, pathParams, and headers for this call only. Puffin does not save them. Puffin applies request auth (OAuth 2 client credentials and AWS SigV4). Authorization code stays in the editor. Localhost may send immediately; other hosts ask the user to allow the send.
+3. Read status, timing, headers, body (capped, with truncated), extracts, and assertions. Secret values, including Authorization, are <SECRET>.
 4. Query the database with your own database tool, using ids from extracts or the JSON body. Do not expect Puffin to query a database.
 ```
 
 ### CLI
 
-`puffin send` runs one saved request. It is free when the resolved URL host is localhost, 127.0.0.1, or ::1. It does not follow redirects. `--env` and `--var` apply to that send only and are not saved. `--json` prints the masked result. Any other host needs a Pro license.
+`puffin send` runs one saved request. It is free when the resolved URL host is localhost, 127.0.0.1, or ::1. It does not follow redirects. `--env` and `--var` apply to that send only and are not saved. It applies inherited auth: OAuth 2 client credentials (token fetch, cache, and refresh) and AWS SigV4. `--json` prints the masked result, with Authorization and auth secrets as `<SECRET>`. Any other host needs a Pro license. Authorization code with PKCE stays in the editor.
 
 ```bash
 puffin send "Get user" --env local --var id=42 --var tenant=acme --json
@@ -143,30 +151,42 @@ puffin run --collection "My API" --data rows.csv --data-file ./puffin-data.json 
 
 # Git-native multi-file storage. Run history is written to run-history.json (git-ignored).
 puffin run --collection "My API" --data-dir ./puffin-data \
-  --junit junit.xml --json report.json --report-flaky
+  --junit junit.xml --json report.json --html-report out/puffin-report.html --report-flaky
+
+# Snapshot diff. --snapshot exits 1 on drift. --update-snapshots re-pins.
+puffin run --collection "My API" --snapshot --junit junit.xml
+puffin run --collection "My API" --update-snapshots
 ```
 
 `--report-flaky` prints flaky and slow requests after the summary, including after a `--data` run. It does not change the exit code. Each data row is recorded as its own result. Pass `--run-history <file>` (or `PUFFIN_RUN_HISTORY`) when you are not using `--data-dir`. Single-file runs do not record history unless that path is set, so `puffin-data.json` stays free of results, bodies, and secrets. Row values are not written into run history.
 
-GitHub Action example:
+`--html-report out/puffin-report.html` writes one self-contained HTML file (inline CSS and script, no external assets). The summary counts passed, failed, and skipped requests, plus duration. Each request is listed, and a `--data` iteration is named `Request [iter N]`. Failures include the assertion message and a request/response excerpt. Secret values are replaced with `<SECRET>`, the same placeholder as copy as code, including auth secrets and Authorization headers (`Bearer`, `Basic`, and `AWS4-HMAC-SHA256`). Flaky and slow requests are included when run history was recorded (the same rows as `--report-flaky`). OpenAPI drift is included when `--contract` is used. Snapshot drift is included when `--snapshot` is used: each compared request is listed as matched or drifted, with the changed status, header, or JSON path. Skipped stays 0: every request the runner executed is passed or failed. The file does not change the exit code. JUnit and JSON reports are unchanged.
+
+GitHub Actions: [examples/github-actions.yml](examples/github-actions.yml) runs the collection and uploads that HTML file with `actions/upload-artifact`. `if: always()` keeps the artifact when the run fails.
 
 ```yaml
-- run: yarn add -D puffin # or install the published package globally
-- run: puffin run --collection "My API" --env staging --junit junit.xml
+- run: puffin run --collection "My API" --env staging --junit junit.xml --html-report out/puffin-report.html
   env:
     PUFFIN_LICENSE: ${{ secrets.PUFFIN_LICENSE }}
     PUFFIN_WORKER_URL: ${{ secrets.PUFFIN_WORKER_URL }}
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: puffin-report
+    path: out/puffin-report.html
 ```
 
-Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, or `--contract` finds drift. `--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value). Script writes update that file when a secret key changes.
+Exit code is 1 when any assertion fails, any request errors, any `--data` iteration fails, `--contract` finds drift, or `--snapshot` finds drift. `--snapshot` compares each response with the snapshot pinned on that request. Drift in status, a selected header, or a JSON path is a failed test in the summary, in the JUnit report, and in the HTML report. Requests with no snapshot are skipped; if none of the requests in the run have one, the exit code is 1. `--update-snapshots` re-pins from this run and does not fail on drift. One snapshot is stored per request. With `--data`, every row is compared with that snapshot, and `--update-snapshots` keeps the last row. Ignore paths are the ones saved on the request.
+
+`--data rows.csv` (or `.json`) runs once per row and prints a pass/fail line per iteration. JUnit has one testcase per request per iteration, named with the iteration index (`Request [iter 2]`). `--folder <name|id>` runs one folder. `--contract [openapi.yaml]` checks each response against that OpenAPI 3 document (or the spec linked on the collection, when the file is omitted) and records findings in the JUnit report and the HTML report. Row values are not written to the environment. `--insecure`, `--ca`, `--cert`, and `--key` control TLS (key passphrase: `PUFFIN_CERT_PASSPHRASE`). Secrets for CLI come from `PUFFIN_SECRETS_FILE` (JSON map of SecretStorage ref id → value) or from `{{variables}}`. Script writes update that file when a secret key changes. Client-credentials tokens are cached per data file and refreshed before they expire. AWS SigV4 signs each request. Authorization code with PKCE stays in the editor.
 
 ### Import / export
 - **Import cURL**: paste any cURL command (clipboard prefill, or right-click selection in any editor). `-F` becomes multipart, including file fields. `-k` / `--insecure` skips TLS verification for that request
 - **.http / .rest**: export a collection or folder, import a file into a collection, and use the **Send in Puffin** CodeLens above each request. `{{vars}}` stay unresolved in the file
 - **Import OpenAPI 3 (Pro)**: JSON or YAML documents → folders by tag, example bodies from schemas
-- **Contract check (Pro)**: link a spec from the collection menu. After send, and in folder or collection runs, Puffin maps the request by method and path template and shows drift in the response panel. No drift shows a green "matches spec" badge
+- **Contract check (Pro)**: **Link OpenAPI Spec for Contract Check** on the collection. After send, and in folder or collection runs, Puffin maps the request by method and path template and lists drift in the response panel: a field added or removed, a type change, a missing required field, an unexpected status, or a content-type mismatch. No drift shows a green "matches spec" badge
 - **Export** collections as Postman v2.1 JSON or **OpenAPI 3.0 (Pro)**
-- **Copy as code** (cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, Go net/http) from the request row or **Puffin: Copy Request as Code**. Secrets are replaced with `<SECRET>` unless you include them. **Generate client code** opens the same snippet.
+- **Copy as code** (cURL, Java 11 HttpClient, Java OkHttp, Python requests, JavaScript fetch, Node axios, Go net/http) from the Code control on the Query/Headers row, or **Puffin: Copy Request as Code**. A `{{ }}` checkbox leaves `{{variables}}` unreplaced. SecretStorage values, Authorization tokens, OAuth2 access tokens, and AWS signing material are replaced with `<SECRET>` (a named secret variable is `<SECRET:name>`) unless Secrets is checked. `puffin_getRequestCode` returns one of those snippets and never includes secret values. **Generate client code** opens the same snippet.
 
 ### History
 - Every send recorded (last 500): method, URL, status, time — click to reopen, ▶ to send again

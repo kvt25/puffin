@@ -1,6 +1,7 @@
 // Puffin — CLI report rendering (vscode-free). Pro.
 import { RunnerItemResult, RunnerRunReport, dataIterations, itemFailed } from './runner';
 import { contractSummaryLines } from './contract';
+import { snapshotSummaryLines } from './snapshot';
 
 export function exitCodeFor(report: RunnerRunReport): 0 | 1 {
   return report.errors > 0 || report.failed > 0 ? 1 : 0;
@@ -78,7 +79,8 @@ export function reportToSummary(report: RunnerRunReport): string {
     `Items: ${report.items.length}  Passed assertions: ${report.passed}  Failed: ${report.failed}  Errors: ${report.errors}`,
     `Time: ${secs}s`,
     ...iterationSummaryLines(report),
-    ...contractSummaryLines(report.items)
+    ...contractSummaryLines(report.items),
+    ...snapshotSummaryLines(report.items)
   ];
   return lines.join('\n');
 }

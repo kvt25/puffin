@@ -2,17 +2,20 @@
 // Status, timing, selected headers, a capped JSON body, extracts, and assertions.
 // Secret values are replaced with <SECRET>, the same placeholder copy-as-code uses.
 
+import { materializeSecret, secretRefId } from '../authSecrets';
 import { evaluateSavedAssertions } from '../assertions';
 import { collectExtractWrites } from '../extract';
 import { AuthConfig, TLEnvironment, TLRequest } from '../models';
 import { SECRET_PLACEHOLDER, scrubSecretValues, secretKeysForEnv } from '../snippets';
 import type { SendResult } from '../sender';
+import { VarEngine } from '../vars';
 import { AssertionResult, boundPreview } from './safety';
 
 export const AGENT_BODY_CAP = 32 * 1024;
 
 const SECRET_KEY = /(token|secret|password|passwd|authorization|api[-_]?key|credential|cookie|session)/i;
-const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-csrf-token)$/i;
+const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-csrf-token|x-amz-security-token)$/i;
+const SENT_AUTH_HEADER = /^(authorization|proxy-authorization|x-amz-security-token)$/i;
 const HOP_HEADER = /^(connection|keep-alive|transfer-encoding|trailer|upgrade)$/i;
 
 export interface AgentBody {
@@ -119,12 +122,67 @@ export function envSecretValues(
 
 export function literalAuthSecrets(auth: AuthConfig | undefined): string[] {
   const secrets: string[] = [];
-  const token = auth?.bearer?.token;
-  if (token && !token.includes('{{')) secrets.push(token);
-  for (const value of [auth?.basic?.password, auth?.digest?.password, auth?.ntlm?.password, auth?.oauth2?.clientSecret, auth?.hawk?.authKey]) {
+  for (const value of authSecretRaws(auth)) {
+    if (value && !value.includes('{{') && !secretRefId(value)) secrets.push(value);
+  }
+  return secrets;
+}
+
+/** Auth fields after {{variable}} substitution. `secret:<id>` stays for materializeAuthSecrets. */
+export function authFieldSecrets(auth: AuthConfig | undefined, vars: Map<string, string>): string[] {
+  const engine = new VarEngine(() => [], async () => undefined, () => null);
+  const secrets: string[] = [];
+  for (const raw of authSecretRaws(auth)) {
+    if (!raw || secretRefId(raw)) continue;
+    const value = engine.substitute(raw, vars);
     if (value && !value.includes('{{')) secrets.push(value);
   }
   return secrets;
+}
+
+/** Values behind `secret:<id>` on auth fields. Other fields are left to authFieldSecrets. */
+export async function materializedAuthSecrets(
+  auth: AuthConfig | undefined,
+  secretGet?: (id: string) => Promise<string | undefined>
+): Promise<string[]> {
+  const secrets: string[] = [];
+  for (const raw of authSecretRaws(auth)) {
+    if (!secretRefId(raw)) continue;
+    const value = await materializeSecret(raw, secretGet);
+    if (value) secrets.push(value);
+  }
+  return secrets;
+}
+
+/**
+ * Authorization material from the request that was just sent.
+ * The access token, AWS signature, and session token are not on the saved auth config.
+ */
+export function outboundAuthSecrets(headers: Record<string, string> | undefined): string[] {
+  const secrets: string[] = [];
+  for (const [key, value] of Object.entries(headers || {})) {
+    if (!value || !SENT_AUTH_HEADER.test(key)) continue;
+    secrets.push(value);
+    const bearer = /^Bearer\s+(\S+)/i.exec(value.trim());
+    if (bearer) secrets.push(bearer[1]);
+    const signature = /Signature=([0-9a-f]+)/i.exec(value);
+    if (signature) secrets.push(signature[1]);
+  }
+  return secrets;
+}
+
+function authSecretRaws(auth: AuthConfig | undefined): (string | undefined)[] {
+  return [
+    auth?.bearer?.token,
+    auth?.basic?.password,
+    auth?.digest?.password,
+    auth?.ntlm?.password,
+    auth?.oauth2?.clientSecret,
+    auth?.oauth2?.password,
+    auth?.hawk?.authKey,
+    auth?.awssigv4?.secretAccessKey,
+    auth?.awssigv4?.sessionToken
+  ];
 }
 
 export function headerSecretValues(req: TLRequest): string[] {

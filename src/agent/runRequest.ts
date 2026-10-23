@@ -124,9 +124,10 @@ export function prepareSendable(
   col: TLCollection | undefined,
   req: TLRequest,
   vars: Map<string, string>,
-  overrides: RunOverrides
+  overrides: RunOverrides,
+  environment?: TLEnvironment | null
 ): { request: TLRequest; vars: Map<string, string> } {
-  const prepared = prepareRequest(col, cloneRequest(req));
+  const prepared = prepareRequest(col, cloneRequest(req), environment);
   const inherited = varsWithInheritance(vars, prepared.inheritedVars);
   return applyRunOverrides(prepared.request, inherited, overrides);
 }

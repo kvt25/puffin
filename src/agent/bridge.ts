@@ -11,7 +11,8 @@ import type { SendResult } from '../sender';
 import { Store } from '../store';
 import { VarEngine } from '../vars';
 import {
-  AgentExtractValue, assertionsForSend, extractsForSend, headerSecretValues, shapeAgentResponse
+  AgentExtractValue, assertionsForSend, authFieldSecrets, extractsForSend, headerSecretValues,
+  literalAuthSecrets, materializedAuthSecrets, outboundAuthSecrets, shapeAgentResponse
 } from './agentResult';
 import {
   RunRequestInput, normalizeRunInput, prepareSendable, previewResolvedUrl, resolveRunEnvironment, shouldConfirmRequest
@@ -168,8 +169,8 @@ export class AgentBridge {
       },
       workflow: [
         'Find the request with puffin_draftFromChanges (a git diff or ref range) or puffin_listRequests.',
-        'Call puffin_runRequest with the saved request id or the staged draft id. Pass env, variables, pathParams, and headers for this send only. They are not saved. Localhost, 127.0.0.1, and ::1 can send without an extra confirmation. Any other host asks the user to allow the send.',
-        'Read status, timing, selected headers, the JSON body (capped at 32KB, truncated when cut), extracts, and assertions. Secret values are replaced with <SECRET>.',
+        'Call puffin_runRequest with the saved request id or the staged draft id. Pass env, variables, pathParams, and headers for this send only. They are not saved. The send applies request auth, including inherited OAuth 2 client credentials (token fetch) and AWS SigV4. Authorization code stays in the editor. Localhost, 127.0.0.1, and ::1 can send without an extra confirmation. Any other host asks the user to allow the send.',
+        'Read status, timing, selected headers, the JSON body (capped at 32KB, truncated when cut), extracts, and assertions. Secret values, including Authorization and auth secrets, are replaced with <SECRET>.',
         'Query your own database tool with ids from extracts or the JSON body. Puffin does not query databases.'
       ]
     };
@@ -218,7 +219,7 @@ export class AgentBridge {
     }
     const resolved = await this.deps.resolveVars(found.col);
     const secretKeys = secretKeysForEnv(resolved.env);
-    const prepared = prepareRequest(found.col, found.req);
+    const prepared = prepareRequest(found.col, found.req, resolved.env);
     let oauthAccessToken: string | undefined;
     if (prepared.request.auth?.type === 'oauth2' && this.deps.readOAuthToken) {
       oauthAccessToken = await this.deps.readOAuthToken(found.req.id);
@@ -226,7 +227,8 @@ export class AgentBridge {
     const result = snippetForRequest(found.req, found.col, {
       vars: resolved.vars,
       secretKeys,
-      oauthAccessToken
+      oauthAccessToken,
+      environment: resolved.env
     }, input.language, {
       keepPlaceholders: !!input.keepPlaceholders,
       includeSecrets: false
@@ -434,7 +436,8 @@ export class AgentBridge {
       }
       const assertions = assertionsForSend(sent, target.request);
       const extracts = extractsForSend(target.request, sent);
-      const shaped = shapeAgentResponse({ sent, assertions, extracts, secrets: plan.secrets });
+      const secrets = [...plan.secrets, ...outboundAuthSecrets(sent.request?.headers)];
+      const shaped = shapeAgentResponse({ sent, assertions, extracts, secrets });
       const caseStatus: 'passed' | 'assertion-failed' | 'transport-error' = !sent.response || sent.error
         ? 'transport-error'
         : assertions.some(item => !item.pass) ? 'assertion-failed' : 'passed';
@@ -884,8 +887,9 @@ export class AgentBridge {
     if (aborted || sent.error === 'Request aborted') {
       return { caseKey: working.caseKey, name: working.name, status: 'cancelled', assertions: [] };
     }
+    const masked = [...secrets, ...outboundAuthSecrets(sent.request?.headers)];
     if (sent.error || !sent.response) {
-      const shaped = shapeAgentResponse({ sent, assertions: [], extracts: [], secrets, preview: true });
+      const shaped = shapeAgentResponse({ sent, assertions: [], extracts: [], secrets: masked, preview: true });
       return {
         caseKey: working.caseKey,
         name: working.name,
@@ -905,7 +909,7 @@ export class AgentBridge {
       sent,
       assertions,
       extracts: [],
-      secrets,
+      secrets: masked,
       preview: true
     });
     return {
@@ -1137,8 +1141,8 @@ export class AgentBridge {
       resolveVars: this.deps.resolveVars
     });
     if ('error' in envResult) return envResult;
-    const prepared = prepareSendable(col, req, envResult.vars, input);
-    const secrets = this.planSecrets(envResult.env, envResult.vars, prepared.vars, prepared.request);
+    const prepared = prepareSendable(col, req, envResult.vars, input, envResult.env);
+    const secrets = await this.planSecrets(envResult.env, envResult.vars, prepared.vars, prepared.request);
     return {
       requestId: req.id,
       secrets,
@@ -1185,8 +1189,8 @@ export class AgentBridge {
           materialized.request.extracts = saved.req.extracts.map(item => ({ ...item }));
         }
       }
-      const prepared = prepareSendable(col, materialized.request, envResult.vars, input);
-      secrets.push(...this.planSecrets(envResult.env, envResult.vars, prepared.vars, prepared.request));
+      const prepared = prepareSendable(col, materialized.request, envResult.vars, input, envResult.env);
+      secrets.push(...await this.planSecrets(envResult.env, envResult.vars, prepared.vars, prepared.request));
       targets.push({
         caseKey: working.caseKey,
         request: prepared.request,
@@ -1199,12 +1203,12 @@ export class AgentBridge {
     return { draftId: draft.draftId, secrets, targets };
   }
 
-  private planSecrets(
+  private async planSecrets(
     env: TLEnvironment | undefined,
     original: Map<string, string>,
     used: Map<string, string>,
     req: TLRequest
-  ): string[] {
+  ): Promise<string[]> {
     const secrets: string[] = [];
     for (const key of secretKeysForEnv(env)) {
       const prior = original.get(key);
@@ -1213,7 +1217,9 @@ export class AgentBridge {
       if (value && value !== prior) secrets.push(value);
     }
     secrets.push(...headerSecretValues(req));
-    collectAuthSecrets(req.auth || { type: 'none' }, secrets);
+    secrets.push(...literalAuthSecrets(req.auth));
+    secrets.push(...authFieldSecrets(req.auth, used));
+    secrets.push(...await materializedAuthSecrets(req.auth, this.deps.secretGet));
     return secrets;
   }
 
@@ -1263,11 +1269,7 @@ function diffAgainstProposal(working: WorkingCase): string[] {
 }
 
 function collectAuthSecrets(auth: AuthConfig, secrets: string[]): void {
-  const token = auth.bearer?.token;
-  if (token && !token.includes('{{')) secrets.push(token);
-  for (const password of [auth.basic?.password, auth.digest?.password, auth.ntlm?.password, auth.oauth2?.clientSecret, auth.hawk?.authKey]) {
-    if (password && !password.includes('{{')) secrets.push(password);
-  }
+  secrets.push(...literalAuthSecrets(auth));
 }
 
 function clone<T>(value: T): T {

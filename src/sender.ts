@@ -10,6 +10,8 @@ import { SocksProxyAgent } from 'socks-proxy-agent';
 const hawkLib = require('hawk');
 import { TLRequest, AuthConfig, BodyMode, MultipartPart } from './models';
 import { VarEngine } from './vars';
+import { materializeSecret } from './authSecrets';
+import { signAwsSigV4 } from './sigv4';
 
 const MAX_BODY_CHARS = 2_000_000;
 
@@ -53,8 +55,10 @@ export interface SendOptions {
   signal?: AbortSignal;
   /** Saved request id. OAuth2 tokens are cached under this id. */
   requestId?: string;
-  /** SecretStorage (or a stand-in) for OAuth2 token cache. */
+  /** SecretStorage (or a stand-in) for OAuth2 token cache and refresh tokens. */
   tokenStore?: KeyValueStore;
+  /** Resolves `secret:<id>` auth fields. Environment `{{vars}}` use `vars` instead. */
+  secretGet?: (id: string) => Promise<string | undefined>;
   tls?: TlsSettings;
 }
 
@@ -126,7 +130,7 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
   for (const q of opts.varEngine.substituteAll(req.queryParams, vars)) {
     if (q.enabled !== false && q.key) urlObj.searchParams.append(q.key, q.value ?? '');
   }
-  const finalUrl = urlObj.toString();
+  let finalUrl = urlObj.toString();
 
   // --- headers ---
   const headers: Record<string, string> = {};
@@ -173,9 +177,11 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
 
   // --- auth ---
   const tAuth = Date.now();
-  const authError = await applyAuth(req.auth || { type: 'none' }, finalUrl, req.method, headers, bodyText, opts, req.id);
+  const payload = binaryBody ?? Buffer.from(bodyText ?? '', 'utf8');
+  const authResult = await applyAuth(req.auth || { type: 'none' }, finalUrl, req.method, headers, payload, opts, req.id);
   sub('auth', tAuth);
-  if (authError) return errorResult(req, `Auth error: ${authError}`, timeline);
+  if (authResult.error) return errorResult(req, `Auth error: ${authResult.error}`, timeline);
+  if (authResult.url) finalUrl = authResult.url;
 
   // --- cookies ---
   if (opts.rememberCookies) {
@@ -394,53 +400,58 @@ function escapeDisposition(value: string): string {
 }
 
 // ============================= auth =============================
+interface AuthApplyResult { error: string | null; url?: string }
+
 async function applyAuth(
   auth: AuthConfig, url: string, method: string,
-  headers: Record<string, string>, bodyText: string | undefined,
+  headers: Record<string, string>, payload: Buffer,
   opts: SendOptions, requestId?: string
-): Promise<string | null> {
-  const v = (s: string | undefined) => opts.varEngine.substitute(s || '', opts.vars);
+): Promise<AuthApplyResult> {
+  const val = async (s: string | undefined) => opts.varEngine.substitute(await materializeSecret(s, opts.secretGet), opts.vars);
   switch (auth.type) {
     case 'none':
-      return null;
+      return { error: null };
 
     case 'basic': {
-      headers['authorization'] = 'Basic ' + Buffer.from(`${v(auth.basic?.username)}:${v(auth.basic?.password)}`).toString('base64');
-      return null;
+      headers['authorization'] = 'Basic ' + Buffer.from(`${await val(auth.basic?.username)}:${await val(auth.basic?.password)}`).toString('base64');
+      return { error: null };
     }
 
     case 'bearer': {
-      const token = v(auth.bearer?.token).replace(/[\r\n]+/g, '').trim();
+      const token = (await val(auth.bearer?.token)).replace(/[\r\n]+/g, '').trim();
       headers['authorization'] = `Bearer ${token}`;
-      return null;
+      return { error: null };
     }
 
     case 'inherit':
-      return 'Auth is set to inherit, but no parent auth was resolved';
+      return { error: 'Auth is set to inherit, but no parent auth was resolved' };
 
     case 'oauth2':
-      return applyOAuth2(auth, headers, opts, requestId, v);
+      return { error: await applyOAuth2(auth, headers, opts, requestId, val) };
+
+    case 'awssigv4':
+      return applySigV4(auth, url, method, headers, payload, val);
 
     case 'digest': {
       try {
         const challenge = await fetchWwwAuthenticate(url);
         const c = parseChallengeParams(challenge, 'Digest');
-        headers['authorization'] = digestHeader(c, method, new URL(url).pathname + new URL(url).search, v(auth.digest?.username), v(auth.digest?.password));
-      } catch (e: any) { return e.message; }
-      return null;
+        headers['authorization'] = digestHeader(c, method, new URL(url).pathname + new URL(url).search, await val(auth.digest?.username), await val(auth.digest?.password));
+      } catch (e: any) { return { error: e.message }; }
+      return { error: null };
     }
 
     case 'ntlm': {
       try {
         const cfg = auth.ntlm!;
-        const domain = v(cfg.domain);
-        const workstation = v(cfg.workstation).toUpperCase();
+        const domain = await val(cfg.domain);
+        const workstation = (await val(cfg.workstation)).toUpperCase();
         const type1 = ntlmType1(domain, workstation);
         const www = await fetchWwwAuthenticate(url, { Authorization: type1 });
         const challengeBuf = parseNtlmChallenge(www);
-        headers['authorization'] = ntlmType3(v(cfg.username), v(cfg.password), domain, workstation, challengeBuf);
-      } catch (e: any) { return e.message; }
-      return null;
+        headers['authorization'] = ntlmType3(await val(cfg.username), await val(cfg.password), domain, workstation, challengeBuf);
+      } catch (e: any) { return { error: e.message }; }
+      return { error: null };
     }
 
     case 'hawk': {
@@ -448,20 +459,49 @@ async function applyAuth(
         const cfg = auth.hawk!;
         const header = hawkLib.client.header(url, method, {
           credentials: {
-            id: v(cfg.authId),
-            key: v(cfg.authKey),
+            id: await val(cfg.authId),
+            key: await val(cfg.authKey),
             algorithm: cfg.algorithm === 'sha1' ? 'sha1' : 'sha256'
           },
-          ...(cfg.user ? { ext: `user=${cfg.user}` } : {})
+          ...(cfg.user ? { ext: `user=${await val(cfg.user)}` } : {})
         });
         if (header.field) headers['authorization'] = header.field;
-        else return String(header.err?.message || header.err || 'Hawk header generation failed');
-      } catch (e: any) { return e.message; }
-      return null;
+        else return { error: String(header.err?.message || header.err || 'Hawk header generation failed') };
+      } catch (e: any) { return { error: e.message }; }
+      return { error: null };
     }
 
     default:
-      return `Unsupported auth type: ${(auth as any).type}`;
+      return { error: `Unsupported auth type: ${(auth as any).type}` };
+  }
+}
+
+async function applySigV4(
+  auth: AuthConfig, url: string, method: string,
+  headers: Record<string, string>, payload: Buffer,
+  val: (s: string | undefined) => Promise<string>
+): Promise<AuthApplyResult> {
+  const cfg = auth.awssigv4;
+  if (!cfg) return { error: 'AWS SigV4 config is missing' };
+  const accessKeyId = await val(cfg.accessKeyId);
+  const secretAccessKey = await val(cfg.secretAccessKey);
+  const sessionToken = cfg.sessionToken ? await val(cfg.sessionToken) : '';
+  const region = await val(cfg.region);
+  const service = await val(cfg.service);
+  if (!accessKeyId || !secretAccessKey || !region || !service) {
+    return { error: 'AWS SigV4 requires an access key, secret, region, and service' };
+  }
+  try {
+    const signed = signAwsSigV4({
+      method, url, headers, body: payload,
+      accessKeyId, secretAccessKey,
+      sessionToken: sessionToken || undefined,
+      region, service
+    });
+    Object.assign(headers, signed.headers);
+    return { error: null, url: signed.url };
+  } catch (e: any) {
+    return { error: e.message || String(e) };
   }
 }
 
@@ -645,10 +685,13 @@ export function parseOAuth2Cache(raw: string | undefined): OAuth2Tokens | undefi
   }
 }
 
-function tokenFresh(tokens: OAuth2Tokens | undefined): boolean {
+/** Refresh an access token this long before expires_at. */
+export const OAUTH2_REFRESH_SKEW_MS = 60_000;
+
+export function oauth2TokenFresh(tokens: OAuth2Tokens | undefined, now = Date.now(), skewMs = OAUTH2_REFRESH_SKEW_MS): boolean {
   if (!tokens?.accessToken) return false;
   if (!tokens.expiresAt) return true;
-  return tokens.expiresAt > Date.now() + 15_000;
+  return tokens.expiresAt > now + skewMs;
 }
 
 async function applyOAuth2(
@@ -656,7 +699,7 @@ async function applyOAuth2(
   headers: Record<string, string>,
   opts: SendOptions,
   requestId: string | undefined,
-  v: (s: string | undefined) => string
+  v: (s: string | undefined) => Promise<string>
 ): Promise<string | null> {
   const cfg = auth.oauth2;
   if (!cfg?.accessTokenUrl && !cfg?.refreshTokenUrl) return 'OAuth2 token URL is required';
@@ -664,23 +707,24 @@ async function applyOAuth2(
   if (!id) return 'OAuth2 requires a saved request';
   const key = oauth2CacheKey(id);
   let tokens = parseOAuth2Cache(await opts.tokenStore?.get(key));
-  if (!tokenFresh(tokens)) {
+  if (!oauth2TokenFresh(tokens)) {
     try {
-      const clientId = v(cfg?.clientId);
-      const clientSecret = v(cfg?.clientSecret) || undefined;
-      const scope = v(cfg?.scope) || undefined;
+      const clientId = await v(cfg?.clientId);
+      const clientSecret = (await v(cfg?.clientSecret)) || undefined;
+      const scope = (await v(cfg?.scope)) || undefined;
+      const audience = (await v(cfg?.audience)) || undefined;
       if (tokens?.refreshToken) {
-        const refreshUrl = v(cfg?.refreshTokenUrl) || v(cfg?.accessTokenUrl);
+        const refreshUrl = (await v(cfg?.refreshTokenUrl)) || (await v(cfg?.accessTokenUrl));
         if (!refreshUrl) return 'OAuth2 refresh URL is missing';
-        const next = await oauth2Refresh(refreshUrl, tokens.refreshToken, clientId, clientSecret, opts.timeoutMs);
+        const next = await oauth2Refresh(refreshUrl, tokens.refreshToken, clientId, clientSecret, opts.timeoutMs, scope);
         if (!next.refreshToken) next.refreshToken = tokens.refreshToken;
         tokens = next;
       } else if ((cfg?.grantType || 'client_credentials') === 'client_credentials') {
-        tokens = await oauth2ClientCredentials(v(cfg?.accessTokenUrl), clientId, clientSecret, scope, opts.timeoutMs);
+        tokens = await oauth2ClientCredentials(await v(cfg?.accessTokenUrl), clientId, clientSecret, scope, opts.timeoutMs, audience);
       } else if (cfg?.grantType === 'password') {
-        tokens = await oauth2Password(v(cfg?.accessTokenUrl), clientId, clientSecret, v(cfg.username), v(cfg.password), scope, opts.timeoutMs);
+        tokens = await oauth2Password(await v(cfg?.accessTokenUrl), clientId, clientSecret, await v(cfg.username), await v(cfg.password), scope, opts.timeoutMs, audience);
       } else {
-        return 'No OAuth2 token cached for this request. Use Get New Access Token.';
+        return 'No OAuth2 token is cached. Authorization code with PKCE runs in the Puffin editor (Get New Access Token). puffin run cannot open a browser for that grant.';
       }
       if (opts.tokenStore) await opts.tokenStore.store(key, serializeOAuth2Cache(tokens));
     } catch (e: any) {
@@ -695,12 +739,13 @@ async function applyOAuth2(
 
 export async function oauth2Refresh(
   refreshUrl: string, refreshToken: string, clientId: string | undefined,
-  clientSecret: string | undefined, timeoutMs = 15000
+  clientSecret: string | undefined, timeoutMs = 15000, scope?: string
 ): Promise<OAuth2Tokens> {
   const params = new URLSearchParams();
   params.set('grant_type', 'refresh_token');
   params.set('refresh_token', refreshToken);
   if (clientId) params.set('client_id', clientId);
+  if (scope) params.set('scope', scope);
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
   if (clientId && clientSecret) headers['Authorization'] = 'Basic ' + Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
   const resp = await axios.post(refreshUrl, params.toString(), { headers, timeout: timeoutMs, validateStatus: () => true });
@@ -727,12 +772,13 @@ function safeJson(s: string): any {
 
 export async function oauth2ClientCredentials(
   tokenUrl: string, clientId: string, clientSecret: string | undefined,
-  scope: string | undefined, timeoutMs = 15000
+  scope: string | undefined, timeoutMs = 15000, audience?: string
 ): Promise<OAuth2Tokens> {
   const params = new URLSearchParams();
   params.set('grant_type', 'client_credentials');
   params.set('client_id', clientId);
   if (scope) params.set('scope', scope);
+  if (audience) params.set('audience', audience);
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
   if (clientSecret) headers['Authorization'] = 'Basic ' + Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
   const resp = await axios.post(tokenUrl, params.toString(), { headers, timeout: timeoutMs, validateStatus: () => true });
@@ -744,7 +790,7 @@ export async function oauth2ClientCredentials(
 
 export async function oauth2Password(
   tokenUrl: string, clientId: string | undefined, clientSecret: string | undefined,
-  username: string, password: string, scope: string | undefined, timeoutMs = 15000
+  username: string, password: string, scope: string | undefined, timeoutMs = 15000, audience?: string
 ): Promise<OAuth2Tokens> {
   const params = new URLSearchParams();
   params.set('grant_type', 'password');
@@ -752,6 +798,7 @@ export async function oauth2Password(
   params.set('password', password);
   if (clientId) params.set('client_id', clientId);
   if (scope) params.set('scope', scope);
+  if (audience) params.set('audience', audience);
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
   if (clientId && clientSecret) headers['Authorization'] = 'Basic ' + Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
   const resp = await axios.post(tokenUrl, params.toString(), { headers, timeout: timeoutMs, validateStatus: () => true });
@@ -761,68 +808,147 @@ export async function oauth2Password(
   return tokensFromBody(resp.data);
 }
 
+let pendingOAuthRedirect: ((url: URL) => void) | undefined;
+
+/** Complete an authorization-code login that redirected to the VS Code URI handler. */
+export function submitOAuth2Redirect(raw: string): boolean {
+  if (!pendingOAuthRedirect) return false;
+  try {
+    pendingOAuthRedirect(new URL(raw));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function pkcePair(): { verifier: string; challenge: string } {
+  const verifier = base64url(crypto.randomBytes(32));
+  const challenge = base64url(crypto.createHash('sha256').update(verifier).digest());
+  return { verifier, challenge };
+}
+
+function base64url(buf: Buffer): string {
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
 export async function oauth2AuthorizationCode(
   cfg: {
-    authorizationUrl: string; tokenUrl: string; clientId: string;
-    clientSecret?: string; scope?: string; callbackPort: number;
+    authorizationUrl: string;
+    tokenUrl: string;
+    clientId: string;
+    clientSecret?: string;
+    scope?: string;
+    audience?: string;
+    callbackPort?: number;
+    /** `vscode` waits on submitOAuth2Redirect. Default is a loopback HTTP server. */
+    redirect?: 'loopback' | 'vscode';
+    /** Required when redirect is `vscode`. Loopback builds this from callbackPort. */
+    redirectUri?: string;
+    openUrl?: (url: string) => void | Promise<void>;
+    /** Rewrite the loopback redirect (VS Code asExternalUri) before it is sent to the provider. */
+    externalizeRedirect?: (localUri: string) => Promise<string>;
   },
   timeoutMs = 120000
 ): Promise<OAuth2Tokens> {
   const state = crypto.randomBytes(12).toString('hex');
-  const redirectUri = `http://127.0.0.1:${cfg.callbackPort}/callback`;
+  const { verifier, challenge } = pkcePair();
+  const useVscode = cfg.redirect === 'vscode';
+  let port = cfg.callbackPort || 0;
+  let redirectUri = cfg.redirectUri || '';
+  const server = useVscode ? undefined : http.createServer();
+  if (useVscode) {
+    if (!redirectUri) throw new Error('VS Code redirect URI is required for the authorization code flow');
+  } else if (server) {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(cfg.callbackPort && cfg.callbackPort > 0 ? cfg.callbackPort : 0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address();
+    port = typeof addr === 'object' && addr ? addr.port : port;
+    const local = `http://127.0.0.1:${port}/callback`;
+    redirectUri = cfg.externalizeRedirect ? await cfg.externalizeRedirect(local) : local;
+  }
+
   const authzParams = new URLSearchParams({
     response_type: 'code',
     client_id: cfg.clientId,
     redirect_uri: redirectUri,
-    state
+    state,
+    code_challenge: challenge,
+    code_challenge_method: 'S256'
   });
   if (cfg.scope) authzParams.set('scope', cfg.scope);
+  if (cfg.audience) authzParams.set('audience', cfg.audience);
 
-  const server = http.createServer();
-  await new Promise<void>(resolve => server.listen(cfg.callbackPort, '127.0.0.1', resolve));
-
-  let rejectServer!: (e: Error) => void;
+  let settled = false;
+  let rejectWait: ((err: Error) => void) | undefined;
   const codePromise = new Promise<string>((resolve, reject) => {
-    rejectServer = reject;
-    server.on('request', (req, res) => {
-      const u = new URL(req.url || '/', `http://127.0.0.1:${cfg.callbackPort}`);
-      res.setHeader('Content-Type', 'text/html');
-      if (u.searchParams.get('error')) {
-        res.end(`<h2>Puffin</h2><p>Authorization failed: ${escapeHtml(u.searchParams.get('error') || '')}</p>`);
-        reject(new Error(`Provider returned: ${u.searchParams.get('error')} ${u.searchParams.get('error_description') || ''}`));
+    rejectWait = reject;
+    const timer = setTimeout(() => finish(new Error('OAuth login timed out')), timeoutMs);
+    const finish = (err?: Error, code?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      pendingOAuthRedirect = undefined;
+      if (server) server.close();
+      if (err || !code) reject(err || new Error('No code in OAuth callback'));
+      else resolve(code);
+    };
+    const onUrl = (u: URL) => {
+      if (u.searchParams.get('state') !== state) return;
+      const error = u.searchParams.get('error');
+      if (error) {
+        finish(new Error(`Provider returned: ${error} ${u.searchParams.get('error_description') || ''}`.trim()));
         return;
       }
-      if (u.searchParams.get('state') !== state) {
-        res.end('<h2>Puffin</h2><p>state mismatch — ignoring.</p>');
-        return;
-      }
-      res.end('<h2>Puffin</h2><p>Login complete — you can close this tab and return to VS Code.</p>');
       const code = u.searchParams.get('code');
-      if (code) resolve(code); else reject(new Error('No code in OAuth callback'));
-    });
+      if (!code) finish(new Error('No code in OAuth callback'));
+      else finish(undefined, code);
+    };
+    pendingOAuthRedirect = onUrl;
+    if (server) {
+      server.on('request', (req, res) => {
+        const u = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        if (u.searchParams.get('state') !== state) {
+          res.end('<h2>Puffin</h2><p>state mismatch — ignoring.</p>');
+          return;
+        }
+        if (u.searchParams.get('error')) {
+          res.end(`<h2>Puffin</h2><p>Authorization failed: ${escapeHtml(u.searchParams.get('error') || '')}</p>`);
+        } else {
+          res.end('<h2>Puffin</h2><p>Login complete. You can close this tab and return to VS Code.</p>');
+        }
+        onUrl(u);
+      });
+    }
   });
 
   const authorizeUrl = cfg.authorizationUrl + (cfg.authorizationUrl.includes('?') ? '&' : '?') + authzParams.toString();
-  const open = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start ""' : 'xdg-open';
-  require('child_process').exec(`${open} "${authorizeUrl.replace(/"/g, '\\"')}"`);
+  try {
+    if (cfg.openUrl) await cfg.openUrl(authorizeUrl);
+    else openBrowser(authorizeUrl);
+  } catch (err) {
+    if (!settled && rejectWait) rejectWait(err instanceof Error ? err : new Error(String(err)));
+  }
 
   let code: string;
   try {
-    code = await Promise.race([
-      codePromise,
-      new Promise<string>((_, rej) => setTimeout(() => rej(new Error('OAuth login timed out')), timeoutMs))
-    ]);
-  } finally {
-    rejectServer && (() => { try { rejectServer(new Error('closed')); } catch { /* already settled */ } })();
-    server.close();
+    code = await codePromise;
+  } catch (err) {
+    if (server) server.close();
+    pendingOAuthRedirect = undefined;
+    throw err;
   }
 
   const params = new URLSearchParams({
     grant_type: 'authorization_code',
     code,
     redirect_uri: redirectUri,
-    client_id: cfg.clientId
+    client_id: cfg.clientId,
+    code_verifier: verifier
   });
+  if (cfg.audience) params.set('audience', cfg.audience);
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
   if (cfg.clientSecret) headers['Authorization'] = 'Basic ' + Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64');
   const resp = await axios.post(cfg.tokenUrl, params.toString(), { headers, timeout: 15000, validateStatus: () => true });
@@ -830,6 +956,11 @@ export async function oauth2AuthorizationCode(
     throw new Error(`Token endpoint returned ${resp.status}: ${String(typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data)).slice(0, 300)}`);
   }
   return tokensFromBody(resp.data);
+}
+
+function openBrowser(url: string): void {
+  const open = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start ""' : 'xdg-open';
+  require('child_process').exec(`${open} "${url.replace(/"/g, '\\"')}"`);
 }
 
 function escapeHtml(s: string): string {

@@ -32,7 +32,7 @@ textarea, input, select { width:100%; box-sizing:border-box; }
 textarea { min-height: 90px; font-family: var(--vscode-editor-font-family, monospace); }
 </style></head><body>
 <h2>${escapeHtml(target.title)}</h2>
-<p class="muted">Requests set to Inherit from parent use the nearest auth. Headers and variables merge outward-in; the request and the active environment win.</p>
+<p class="muted">Requests set to Inherit use the nearest folder, then this collection or folder, then the environment. Headers and variables merge outward-in; the request and the active environment win.</p>
 <label>Auth</label>
 <select id="auth">
   <option value="none">No Auth</option>

@@ -52,6 +52,30 @@ module.exports = {
         }
       }
     }
+    if (exists('AGENTS.md')) {
+      const catalog = (read('AGENTS.md').split('## Agent catalog')[1] || '').split('\n## ')[0];
+      if (!/client credentials/i.test(catalog) || !/SigV4/.test(catalog) || !catalog.includes('<SECRET>')) {
+        mark('AGENTS.md agent catalog must say puffin_runRequest applies client credentials and SigV4 and masks Authorization as <SECRET>');
+      }
+    }
+    if (exists('src/agent/runRequest.ts')) {
+      const src = read('src/agent/runRequest.ts');
+      if (!src.includes('prepareRequest(col, cloneRequest(req), environment)')) {
+        mark('prepareSendable must pass environment auth into prepareRequest so inherited client credentials and SigV4 apply');
+      }
+    }
+    if (exists('src/cli.ts')) {
+      const sendFn = (read('src/cli.ts').split('async function sendCommand')[1] || '');
+      if (!sendFn.includes('tokenStore') || !sendFn.includes('secretGet')) {
+        mark('puffin send must pass tokenStore and secretGet so client credentials and SigV4 run');
+      }
+    }
+    if (exists('src/agent/agentResult.ts') && !read('src/agent/agentResult.ts').includes('function outboundAuthSecrets')) {
+      mark('agent results must collect outbound Authorization secrets for <SECRET> masking');
+    }
+    if (exists('src/agent/bridge.ts') && !read('src/agent/bridge.ts').includes('outboundAuthSecrets')) {
+      mark('puffin_runRequest must mask the Authorization value that was sent');
+    }
     if (!bad) pass('language-model tools are visible, activated without a .http file, and puffin_runRequest confirms before send');
   }
 };

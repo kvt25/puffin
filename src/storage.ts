@@ -4,6 +4,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { sanitizeRequestExtracts } from './extract';
+import { sanitizeRequestSnapshot } from './snapshot';
 import { TLCollection, TLEnvironment, HistoryEntry } from './models';
 
 export interface PersistedData {
@@ -56,6 +57,7 @@ function sanitizeExtractTree(node: any): void {
       sanitizeExtractTree(child);
       continue;
     }
+    sanitizeRequestSnapshot(child);
     if (child.extracts === undefined) continue;
     const cleaned = sanitizeRequestExtracts(child.extracts);
     if (cleaned === undefined) delete child.extracts;

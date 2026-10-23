@@ -7,6 +7,7 @@ import { prepareRequest, varsWithInheritance } from './inherit';
 import { evaluateSavedAssertions } from './assertions';
 import { checkContract, contractAssertionRows } from './contract';
 import { applyExtractWrites, collectExtractWrites } from './extract';
+import { diffSnapshot, headerNamesFor, snapshotAssertion } from './snapshot';
 
 export interface RunnerItemResult {
   requestId: string;
@@ -59,6 +60,8 @@ export interface RunnerRunOptions {
   collection?: TLCollection;
   /** OpenAPI document. When set, drift findings are failed assertions. Pro. */
   contract?: { document: any };
+  /** Compare each response with the snapshot pinned on that request. Drift is a failed test. */
+  snapshot?: boolean;
   /** Persist pm.environment.set / unset onto the active or linked environment. */
   onScriptVars?: (
     envId: string | undefined,
@@ -138,7 +141,7 @@ export class CollectionRunner {
       for (let i = 0; i < pass.requests.length; i++) {
         if (this.aborted) break outer;
         const stored = pass.requests[i];
-        const prepared = runOpts.collection ? prepareRequest(runOpts.collection, stored) : { request: stored, inheritedVars: [] as { key: string; value: string }[] };
+        const prepared = prepareRequest(runOpts.collection, stored, resolved.env);
         const req = prepared.request;
         const progress: RunnerProgress = {
           index: i + 1, total: pass.requests.length, name: req.name,
@@ -256,6 +259,24 @@ export class CollectionRunner {
           });
           res.contract = check;
           testOut = [...testOut, ...contractAssertionRows(check)];
+        }
+
+        if (runOpts.snapshot && (stored.protocol || 'http') === 'http' && stored.snapshot) {
+          if (res.response) {
+            const diff = diffSnapshot(
+              stored.snapshot,
+              {
+                status: res.response.status,
+                headers: res.response.headers,
+                body: res.response.bodyText || ''
+              },
+              stored.snapshotIgnore,
+              headerNamesFor(stored)
+            );
+            testOut = [...testOut, snapshotAssertion(diff)];
+          } else {
+            testOut = [...testOut, { name: 'snapshot', pass: false, error: 'no response' }];
+          }
         }
 
         const passed = testOut.filter(t => t.pass).length;

@@ -462,6 +462,7 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     const workflow = caps.workflow as string[];
     assert.ok(workflow.some(step => step.includes('puffin_draftFromChanges') && step.includes('puffin_listRequests')));
     assert.ok(workflow.some(step => step.includes('puffin_runRequest') && step.includes('not saved')));
+    assert.ok(workflow.some(step => step.includes('client credentials') && step.includes('SigV4')));
     assert.ok(workflow.some(step => step.includes('<SECRET>') && step.includes('extracts')));
     assert.ok(workflow.some(step => step.includes('database')));
   });
@@ -670,6 +671,123 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
       const inputs = state?.inputs as { key: string; value: string }[];
       assert.strictEqual(inputs.find(item => item.key === 'itemId')!.value, '');
       assert.strictEqual(h.bridge.reviewStatus(staged.reviewId).status, 'pending');
+    } finally {
+      server.close();
+    }
+  });
+
+  await test('puffin_runRequest fetches client credentials, signs SigV4, and masks Authorization', async () => {
+    const hits: { url?: string; authorization?: string; grant?: string }[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => {
+        const url = req.url || '';
+        const body = Buffer.concat(chunks).toString('utf8');
+        const grant = new URLSearchParams(body).get('grant_type') || '';
+        const authorization = req.headers.authorization || '';
+        hits.push({ url, authorization, grant });
+        if (url.startsWith('/token')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ access_token: 'access-agent-1', expires_in: 3600, token_type: 'bearer' }));
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          authorization
+        });
+        res.end(JSON.stringify({ echo: authorization, note: 'ok' }));
+      });
+    });
+    await listen(server);
+    const port = (server.address() as { port: number }).port;
+    const tokenStore = new Map<string, string>();
+    try {
+      let bridgeSecrets = new Map<string, string>();
+      const h = await harness(async (req, ctx) => sendRequest(req, {
+        ...agentSendOptions({
+          timeoutMs: 2000,
+          cookieJar: { headerFor: () => undefined, storeFromResponse: () => {} } as never,
+          varEngine: new VarEngine(() => [], async () => undefined, () => null),
+          vars: ctx.vars,
+          signal: ctx.signal
+        }),
+        requestId: req.id,
+        tokenStore: {
+          get: async (key) => tokenStore.get(key),
+          store: async (key, value) => { tokenStore.set(key, value); }
+        },
+        secretGet: async (id) => bridgeSecrets.get(id)
+      }), { history: false });
+      bridgeSecrets = h.secrets;
+      const local = await h.store.addEnvironment('local', [
+        { key: 'base', value: `http://127.0.0.1:${port}`, enabled: true },
+        { key: 'accessKeyId', value: 'AKIDEXAMPLE', enabled: true }
+      ]);
+      h.store.setSecrets(local, [{ id: 'sec-aws', key: 'awsSecret' }]);
+      local.auth = {
+        type: 'awssigv4',
+        awssigv4: {
+          accessKeyId: '{{accessKeyId}}',
+          secretAccessKey: '{{awsSecret}}',
+          region: 'us-east-1',
+          service: 'service'
+        }
+      };
+      await h.store.updateEnvironment(local);
+      h.secrets.set('sec-client', 'agent-client-secret');
+      h.secrets.set('sec-aws', 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY');
+      await h.store.saveActiveEnvironment(local.id);
+      const col = await h.store.addCollection('Auth');
+      const token = request('Token', '{{base}}/api', {
+        type: 'oauth2',
+        oauth2: {
+          grantType: 'client_credentials',
+          accessTokenUrl: `http://127.0.0.1:${port}/token`,
+          clientId: 'agent-app',
+          clientSecret: 'secret:sec-client',
+          scope: 'read'
+        }
+      });
+      const signed = request('Signed', '{{base}}/signed', { type: 'inherit' });
+      await h.store.addChild(col.root.id, token);
+      await h.store.addChild(col.root.id, signed);
+      const before = JSON.stringify(h.store.findRequest(token.id)!.req);
+
+      const oauth = await h.bridge.runRequest({ requestId: token.id, env: 'local' }) as {
+        status: string;
+        httpStatus: number;
+        headers: Record<string, string>;
+        body: { json?: { echo?: string } };
+      };
+      assert.strictEqual(oauth.status, 'passed', JSON.stringify(oauth));
+      assert.strictEqual(oauth.httpStatus, 200);
+      assert.strictEqual(hits.filter(hit => hit.grant === 'client_credentials').length, 1);
+      assert.ok(hits.some(hit => hit.authorization === 'Bearer access-agent-1'));
+      assert.strictEqual(oauth.headers.authorization, '<SECRET>');
+      assert.strictEqual(oauth.body.json && oauth.body.json.echo, '<SECRET>');
+      assert.strictEqual(JSON.stringify(oauth).includes('access-agent-1'), false);
+      assert.strictEqual(JSON.stringify(oauth).includes('agent-client-secret'), false);
+
+      const again = await h.bridge.runRequest({ requestId: token.id, env: 'local' }) as { status: string };
+      assert.strictEqual(again.status, 'passed', JSON.stringify(again));
+      assert.strictEqual(hits.filter(hit => hit.grant === 'client_credentials').length, 1);
+      assert.strictEqual(JSON.stringify(h.store.findRequest(token.id)!.req), before);
+
+      const sig = await h.bridge.runRequest({ requestId: signed.id, env: 'local' }) as {
+        status: string;
+        headers: Record<string, string>;
+        body: { json?: { echo?: string } };
+      };
+      assert.strictEqual(sig.status, 'passed', JSON.stringify(sig));
+      const signedHit = hits.find(hit => hit.url === '/signed');
+      const signedAuthorization = signedHit?.authorization || '';
+      assert.ok(signedAuthorization.startsWith('AWS4-HMAC-SHA256'), JSON.stringify(hits));
+      assert.strictEqual(signedAuthorization.includes('wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'), false);
+      assert.strictEqual(sig.headers.authorization, '<SECRET>');
+      assert.strictEqual(sig.body.json && sig.body.json.echo, '<SECRET>');
+      assert.strictEqual(JSON.stringify(sig).includes('wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'), false);
+      assert.strictEqual(JSON.stringify(sig).includes('AWS4-HMAC-SHA256'), false);
     } finally {
       server.close();
     }

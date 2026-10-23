@@ -118,6 +118,111 @@ export async function runCliSendTests(test: TestFn): Promise<void> {
       }
     });
   });
+
+  await test('puffin send fetches client credentials and signs SigV4 on localhost without a license', async () => {
+    await withoutLicense(async () => {
+      const hits: { url?: string; authorization?: string; grant?: string }[] = [];
+      const server = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', chunk => chunks.push(chunk));
+        req.on('end', () => {
+          const url = req.url || '';
+          const grant = new URLSearchParams(Buffer.concat(chunks).toString('utf8')).get('grant_type') || '';
+          const authorization = req.headers.authorization || '';
+          hits.push({ url, authorization, grant });
+          if (url.startsWith('/token')) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ access_token: 'access-cli-1', expires_in: 3600, token_type: 'bearer' }));
+            return;
+          }
+          res.writeHead(200, { 'content-type': 'application/json', authorization });
+          res.end(JSON.stringify({ echo: authorization }));
+        });
+      });
+      await listen(server);
+      const port = (server.address() as { port: number }).port;
+      const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'puffin-cli-auth-'));
+      const file = path.join(dir, 'puffin-data.json');
+      try {
+        const store = new Store(new SingleFileAdapter(() => file));
+        await store.load();
+        const local = await store.addEnvironment('local', [
+          { key: 'base', value: `http://127.0.0.1:${port}`, enabled: true },
+          { key: 'accessKeyId', value: 'AKIDEXAMPLE', enabled: true }
+        ]);
+        store.setSecrets(local, [{ id: 'sec-aws', key: 'awsSecret' }]);
+        local.auth = {
+          type: 'awssigv4',
+          awssigv4: {
+            accessKeyId: '{{accessKeyId}}',
+            secretAccessKey: '{{awsSecret}}',
+            region: 'us-east-1',
+            service: 'service'
+          }
+        };
+        await store.updateEnvironment(local);
+        await store.saveActiveEnvironment(local.id);
+        const col = await store.addCollection('Auth');
+        const token = request('Token', '{{base}}/api');
+        token.auth = {
+          type: 'oauth2',
+          oauth2: {
+            grantType: 'client_credentials',
+            accessTokenUrl: `http://127.0.0.1:${port}/token`,
+            clientId: 'cli-app',
+            clientSecret: 'secret:sec-client',
+            scope: 'read'
+          }
+        };
+        const signed = request('Signed', '{{base}}/signed');
+        signed.auth = { type: 'inherit' };
+        await store.addChild(col.root.id, token);
+        await store.addChild(col.root.id, signed);
+        process.env.PUFFIN_SECRETS_FILE = path.join(dir, 'secrets.json');
+        await fs.promises.writeFile(process.env.PUFFIN_SECRETS_FILE, JSON.stringify({
+          'sec-client': 'cli-client-secret',
+          'sec-aws': 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+        }), 'utf8');
+
+        const oauth = await capture(() => runCli(['send', 'Token', '--data-file', file, '--env', 'local', '--json']));
+        assert.strictEqual(oauth.code, 0, oauth.err || oauth.out);
+        const oauthJson = JSON.parse(oauth.out) as {
+          status: string;
+          httpStatus: number;
+          headers: Record<string, string>;
+          body: { json?: { echo?: string } };
+        };
+        assert.strictEqual(oauthJson.status, 'passed');
+        assert.strictEqual(oauthJson.httpStatus, 200);
+        assert.strictEqual(hits.filter(hit => hit.grant === 'client_credentials').length, 1);
+        assert.ok(hits.some(hit => hit.authorization === 'Bearer access-cli-1'));
+        assert.strictEqual(oauthJson.headers.authorization, '<SECRET>');
+        assert.strictEqual(oauthJson.body.json && oauthJson.body.json.echo, '<SECRET>');
+        assert.strictEqual(oauth.out.includes('access-cli-1'), false);
+        assert.strictEqual(oauth.out.includes('cli-client-secret'), false);
+
+        const cached = await capture(() => runCli(['send', 'Token', '--data-file', file, '--env', 'local', '--json']));
+        assert.strictEqual(cached.code, 0, cached.err || cached.out);
+        assert.strictEqual(hits.filter(hit => hit.grant === 'client_credentials').length, 1);
+        assert.strictEqual(cached.out.includes('access-cli-1'), false);
+
+        const sig = await capture(() => runCli(['send', 'Signed', '--data-file', file, '--env', 'local', '--json']));
+        assert.strictEqual(sig.code, 0, sig.err || sig.out);
+        const sigJson = JSON.parse(sig.out) as { status: string; headers: Record<string, string>; body: { json?: { echo?: string } } };
+        const signedHit = hits.find(hit => hit.url === '/signed');
+        const signedAuthorization = signedHit?.authorization || '';
+        assert.ok(signedAuthorization.startsWith('AWS4-HMAC-SHA256'), JSON.stringify(hits));
+        assert.strictEqual(signedAuthorization.includes('wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'), false);
+        assert.strictEqual(sigJson.status, 'passed');
+        assert.strictEqual(sigJson.headers.authorization, '<SECRET>');
+        assert.strictEqual(sigJson.body.json && sigJson.body.json.echo, '<SECRET>');
+        assert.strictEqual(sig.out.includes('wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'), false);
+        assert.strictEqual(sig.out.includes('AWS4-HMAC-SHA256'), false);
+      } finally {
+        server.close();
+      }
+    });
+  });
 }
 
 async function capture(fn: () => Promise<number>): Promise<{ code: number; out: string; err: string }> {

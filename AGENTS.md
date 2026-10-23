@@ -37,11 +37,11 @@ When the operator corrects a repeated mistake, fix it at the highest level that 
 Editor agents (GitHub Copilot agent mode and other VS Code language-model tools) call these `puffin_*` tools. They register on startup and when a tool is invoked, without opening a `.http` file.
 
 1. `puffin_draftFromChanges` or `puffin_listRequests` finds the request for a changed route.
-2. `puffin_runRequest` sends a saved request id or a staged draft id. `env`, `variables`, `pathParams`, and `headers` apply to that send only and are not saved. Localhost can skip the Allow prompt (`puffin.agent.autoAllowLocalhost`, default true). Any other host asks first.
-3. The result and `puffin_getRunResult` return status, timing, selected headers, a JSON body capped at 32KB, extracts, and assertions. Secrets are `<SECRET>`.
+2. `puffin_runRequest` sends a saved request id or a staged draft id. `env`, `variables`, `pathParams`, and `headers` apply to that send only and are not saved. The send applies the request's auth, including auth inherited from a folder, the collection, or the environment: OAuth 2 client credentials (token fetch, cache, and refresh) and AWS SigV4. Authorization code with PKCE stays in the editor. Localhost can skip the Allow prompt (`puffin.agent.autoAllowLocalhost`, default true). Any other host asks first.
+3. The result and `puffin_getRunResult` return status, timing, selected headers, a JSON body capped at 32KB, extracts, and assertions. Secrets are `<SECRET>`, including Authorization and auth secrets (client secret, AWS secret key, session token, and the access token or signature that was sent).
 4. The agent queries its own database tool with ids from extracts or the body. Puffin does not query databases.
 
-`puffin_getCapabilities` returns that workflow. `puffin send` on the CLI is free for localhost, 127.0.0.1, and ::1. `puffin run` stays Pro.
+`puffin_getCapabilities` returns that workflow. `puffin send` on the CLI is free for localhost, 127.0.0.1, and ::1 and applies the same client-credentials and SigV4 auth. `puffin run` stays Pro.
 
 ## Git
 

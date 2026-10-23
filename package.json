@@ -569,7 +569,7 @@
         "toolReferenceName": "puffinRunRequest",
         "canBeReferencedInPrompt": true,
         "icon": "$(play)",
-        "modelDescription": "Send one saved Puffin HTTP request, or every case in a staged draft, through Puffin. Pass id, requestId, or draftId. Optional env, variables, pathParams, and headers apply only to this send and are not saved. Returns status, timing, selected headers, a JSON body capped at 32KB (truncated when cut), extract values, and assertion results. Secrets are <SECRET>. Localhost, 127.0.0.1, and ::1 can skip the Allow prompt. Any other host asks the user before sending. Then use your own database tool with ids from extracts or the body. Puffin does not query databases and never returns environment secret values.",
+        "modelDescription": "Send one saved Puffin HTTP request, or every case in a staged draft, through Puffin. Pass id, requestId, or draftId. Optional env, variables, pathParams, and headers apply only to this send and are not saved. Applies the request auth, including inherited OAuth 2 client credentials (token fetch, cache, refresh) and AWS SigV4. Authorization code with PKCE stays in the editor. Returns status, timing, selected headers, a JSON body capped at 32KB (truncated when cut), extract values, and assertion results. Authorization and auth secrets are <SECRET>. Localhost, 127.0.0.1, and ::1 can skip the Allow prompt. Any other host asks the user before sending. Then use your own database tool with ids from extracts or the body. Puffin does not query databases and never returns environment secret values.",
         "userDescription": "Send a Puffin request and read the masked result.",
         "inputSchema": {
           "type": "object",

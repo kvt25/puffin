@@ -10,28 +10,32 @@
 //     [--data rows.csv|rows.json] [--iterations N] [--delay ms]
 //     [--timeout ms] [--no-follow-redirects] [--no-cookies]
 //     [--data-file ./puffin-data.json|--data-dir ./puffin-data]
-//     [--junit report.xml] [--json report.json]
+//     [--junit report.xml] [--json report.json] [--html-report report.html]
 //     [--contract [openapi.json]]
+//     [--snapshot] [--update-snapshots]
 //     [--license-key TL-...]  (or PUFFIN_LICENSE env)
 // Env:
 //   PUFFIN_DATA / PUFFIN_DATA_DIR, PUFFIN_LICENSE,
 //   PUFFIN_WORKER_URL, PUFFIN_TIMEOUT
 
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Store } from './store';
 import { TLCollection, TLFolder, TLRequest, genId, isFolder } from './models';
 import { walkRequests } from './agent/adapter';
-import { assertionsForSend, envSecretValues, extractsForSend, headerSecretValues, literalAuthSecrets, shapeAgentResponse } from './agent/agentResult';
+import { assertionsForSend, authFieldSecrets, envSecretValues, extractsForSend, headerSecretValues, literalAuthSecrets, materializedAuthSecrets, outboundAuthSecrets, shapeAgentResponse } from './agent/agentResult';
 import { scrubSecretValues } from './snippets';
 import { isFreeLocalUrl, prepareSendable, previewResolvedUrl, resolveRunEnvironment } from './agent/runRequest';
 import { SingleFileAdapter, DirectoryAdapter, PersistenceAdapter, DEFAULT_DATA_FILENAME } from './storage';
 import { VarEngine } from './vars';
 import { CookieJar, KeyValueStore, loadTlsSettings, sendRequest } from './sender';
-import { CollectionRunner } from './runner';
+import { CollectionRunner, RunnerItemResult, RunnerRunReport } from './runner';
 import { loadDataRows } from './dataFile';
+import { reportToHtml } from './ciReportHtml';
 import { exitCodeFor, reportToJUnit, reportToJson, reportToSummary } from './runnerReportCli';
+import { captureSnapshot, folderHasSnapshot, headerNamesFor } from './snapshot';
 import { RunHistoryStore, RUN_HISTORY_FILENAME, clampRunHistoryLimit, formatHealthReport } from './runHistory';
 import { validateViaWorker, validateOfflineDevKey } from './licenseCore';
 import { loadOpenApiText, resolveSpecPath } from './contract';
@@ -119,16 +123,32 @@ Options:
   --data-dir <path>        Multi-file directory (or PUFFIN_DATA_DIR)
   --junit <path>           Write JUnit XML report
   --json <path>            run: write a JSON report. send: flag, print the masked result to stdout
+  --html-report <path>     Write one self-contained HTML report
   --run-history <path>     Record run history (default: <data-dir>/run-history.json)
   --run-history-limit <n>  Results kept per request (default 50)
   --report-flaky           Print flaky and slow requests (does not change the exit code)
   --contract [<file>]      Fail when responses drift from an OpenAPI 3 spec.
                            Omit the file to use the spec linked on the collection.
+  --snapshot               Compare each response with the snapshot pinned on
+                           that request. Exit 1 on drift. Requests with no
+                           snapshot are skipped. Exit 1 when none are pinned.
+  --update-snapshots       Re-pin snapshots from this run. Does not fail on
+                           drift. With --data, the last row is stored.
   --license-key <key>      Pro license key (or PUFFIN_LICENSE)
   --worker-url <url>       License worker URL (or PUFFIN_WORKER_URL)
   -h, --help               Show this help
 
-Exit code is 1 when any assertion fails, any request errors, or --contract finds drift.
+Auth:
+  puffin run and puffin send apply inherited auth. Client credentials fetch a
+  token (cached per data file, refreshed before expiry) and AWS SigV4 signs
+  the request. Authorization code (PKCE) is editor-only. send --json masks
+  Authorization and those auth secrets as <SECRET>.
+  Secrets are {{variables}} or PUFFIN_SECRETS_FILE (ref id -> value), not
+  plain text in the data file. --html-report redacts those secrets and
+  Authorization headers.
+
+Exit code is 1 when any assertion fails, any request errors, --contract finds drift, or --snapshot finds drift.
+--update-snapshots re-pins and does not fail the run for snapshot drift.
 --report-flaky never changes that code.`);
 }
 
@@ -178,7 +198,10 @@ async function main(argv: string[]): Promise<number> {
   const insecure = hasFlag(argv, ['--insecure', '-k']);
   const junitPath = argValue(argv, ['--junit']);
   const jsonPath = argValue(argv, ['--json']);
+  const htmlReportPath = argValue(argv, ['--html-report']);
   const reportFlaky = hasFlag(argv, ['--report-flaky']);
+  const compareSnapshots = hasFlag(argv, ['--snapshot']);
+  const updateSnapshots = hasFlag(argv, ['--update-snapshots']);
   const runHistoryLimit = clampRunHistoryLimit(argValue(argv, ['--run-history-limit']));
   const contractSel = contractArg(argv);
   const licenseKey = argValue(argv, ['--license-key']) || process.env.PUFFIN_LICENSE || '';
@@ -196,7 +219,31 @@ async function main(argv: string[]): Promise<number> {
     : new SingleFileAdapter(() => path.resolve(dataFilePath));
 
   const store = new Store(adapter);
+
+  // CLI secrets: read from PUFFIN_SECRETS_FILE (JSON map refId->value) if present.
+  const secretsFile = process.env.PUFFIN_SECRETS_FILE || '';
+  let secretsMap: Record<string, string> = {};
+  if (secretsFile) {
+    try {
+      secretsMap = JSON.parse(await fs.promises.readFile(secretsFile, 'utf8'));
+    } catch { /* ignore */ }
+  }
+  const kvFile = cliKvPath(dataDir || dataFilePath);
+  const kv = new FileKeyValueStore(kvFile);
+  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id] ?? await kv.get(`secret:${id}`);
+  const secretSet = async (id: string, value: string): Promise<void> => {
+    secretsMap[id] = value;
+    await kv.store(`secret:${id}`, value);
+    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
+  };
+  const secretDelete = async (id: string): Promise<void> => {
+    delete secretsMap[id];
+    await kv.store(`secret:${id}`, '');
+    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
+  };
+  store.setAuthVault({ get: secretGet, set: async (id, value) => { await secretSet(id, value); } });
   await store.load();
+  await store.protectAuthSecrets();
 
   const col = store.collections.find(c => c.id === collectionSel || c.name === collectionSel);
   if (!col) {
@@ -227,28 +274,6 @@ async function main(argv: string[]): Promise<number> {
     }
     envId = env.id;
   }
-
-  // CLI secrets: read from PUFFIN_SECRETS_FILE (JSON map refId->value) if present.
-  const secretsFile = process.env.PUFFIN_SECRETS_FILE || '';
-  let secretsMap: Record<string, string> = {};
-  if (secretsFile) {
-    try {
-      secretsMap = JSON.parse(await fs.promises.readFile(secretsFile, 'utf8'));
-    } catch { /* ignore */ }
-  }
-  const kvFile = path.join(os.tmpdir(), 'puffin-cli-kv.json');
-  const kv = new FileKeyValueStore(kvFile);
-  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id] ?? await kv.get(`secret:${id}`);
-  const secretSet = async (id: string, value: string): Promise<void> => {
-    secretsMap[id] = value;
-    await kv.store(`secret:${id}`, value);
-    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
-  };
-  const secretDelete = async (id: string): Promise<void> => {
-    delete secretsMap[id];
-    await kv.store(`secret:${id}`, '');
-    if (secretsFile) await fs.promises.writeFile(secretsFile, JSON.stringify(secretsMap, null, 2), 'utf8');
-  };
 
   const cookieJar = new CookieJar(kv);
   if (rememberCookies) await cookieJar.load();
@@ -308,12 +333,13 @@ async function main(argv: string[]): Promise<number> {
       folderSel ? `${col.name} / ${root.name}` : col.name, root,
       {
         timeoutMs, followRedirects, rememberCookies, cookieJar, varEngine: engine, tls,
-        tokenStore: kv, requestId: undefined
+        tokenStore: kv, secretGet, requestId: undefined
       },
       resolved, secretGet, iterations, delayMs,
       {
         iterationCount: iterations, delayMs, dataRows, collection: col,
         contract: contractDoc ? { document: contractDoc } : undefined,
+        snapshot: compareSnapshots && !updateSnapshots,
         onScriptVars: async (env, setVars, unsetVars, setGlobals) => {
           const merged = { ...setVars, ...(setGlobals || {}) };
           if (!env) return;
@@ -347,17 +373,65 @@ async function main(argv: string[]): Promise<number> {
         }
       })));
     }
+    if (htmlReportPath) {
+      const health = runHistory.enabled
+        ? runHistory.reportFor(report.items.map(item => ({ requestId: item.requestId, name: item.name })))
+        : undefined;
+      await fs.promises.mkdir(path.dirname(path.resolve(htmlReportPath)), { recursive: true });
+      await fs.promises.writeFile(path.resolve(htmlReportPath), reportToHtml(report, {
+        health,
+        historyRecorded: runHistory.enabled,
+        secrets: Object.values(secretsMap).filter((value): value is string => typeof value === 'string')
+      }), 'utf8');
+    }
+    if (updateSnapshots) await updatePinnedSnapshots(store, report);
     // eslint-disable-next-line no-console
     console.log(reportToSummary(report));
+    if (updateSnapshots) {
+      // eslint-disable-next-line no-console
+      console.log('Snapshots updated.');
+    }
     if (reportFlaky) {
       // eslint-disable-next-line no-console
       console.log(runHistory.enabled
         ? formatHealthReport(runHistory.reportFor(report.items.map(item => ({ requestId: item.requestId, name: item.name }))))
         : 'Run history was not recorded. Pass --run-history or use --data-dir.');
     }
-    return exitCodeFor(report);
+    let code = exitCodeFor(report);
+    if (compareSnapshots && !updateSnapshots && !folderHasSnapshot(root)) {
+      // eslint-disable-next-line no-console
+      console.error('No pinned snapshots. Pin a response in the editor or pass --update-snapshots.');
+      if (code === 0) code = 1;
+    }
+    return code;
   } finally {
     process.off('SIGINT', onSigint);
+  }
+}
+
+function cliKvPath(dataPath: string): string {
+  const key = crypto.createHash('sha1').update(path.resolve(dataPath)).digest('hex').slice(0, 12);
+  return path.join(os.tmpdir(), `puffin-cli-kv-${key}.json`);
+}
+
+/** One snapshot per request. With --data, the last response that arrived is stored. */
+async function updatePinnedSnapshots(store: Store, report: RunnerRunReport): Promise<void> {
+  const latest = new Map<string, RunnerItemResult>();
+  for (const item of report.items) {
+    if (item.result.response) latest.set(item.requestId, item);
+  }
+  for (const [id, item] of latest) {
+    const found = store.findRequest(id);
+    const response = item.result.response;
+    if (!found || !response) continue;
+    const names = headerNamesFor(found.req);
+    found.req.snapshot = captureSnapshot({
+      status: response.status,
+      headers: response.headers,
+      body: response.bodyText || ''
+    }, names);
+    if (!Array.isArray(found.req.snapshotHeaders)) found.req.snapshotHeaders = names;
+    await store.updateRequest(found.req);
   }
 }
 
@@ -385,6 +459,7 @@ function findFolderByName(folder: TLFolder, name: string): TLFolder | undefined 
 
 const SEND_PRO_FLAGS = [
   '--collection', '--folder', '--data', '--iterations', '--delay', '--junit',
+  '--html-report', '--snapshot', '--update-snapshots',
   '--contract', '--report-flaky', '--no-follow-redirects', '--no-cookies'
 ];
 
@@ -445,7 +520,8 @@ async function sendCommand(argv: string[]): Promise<number> {
   if (secretsFile) {
     try { secretsMap = JSON.parse(await fs.promises.readFile(secretsFile, 'utf8')); } catch { /* ignore */ }
   }
-  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id];
+  const kv = new FileKeyValueStore(cliKvPath(dataDir || dataFilePath));
+  const secretGet = async (id: string): Promise<string | undefined> => secretsMap[id] ?? await kv.get(`secret:${id}`);
   const engine = new VarEngine(() => store.environments, secretGet, () => store.activeEnvironmentId);
   const resolved = await resolveRunEnvironment(located.col, envSel, {
     environments: store.environments,
@@ -460,7 +536,7 @@ async function sendCommand(argv: string[]): Promise<number> {
   const prepared = prepareSendable(located.col, located.req, resolved.vars, {
     variables,
     pathParams: variables
-  });
+  }, resolved.env);
   const resolvedUrl = previewResolvedUrl(prepared.request.url, prepared.vars);
   if (!isFreeLocalUrl(resolvedUrl)) {
     let host = resolvedUrl;
@@ -485,12 +561,18 @@ async function sendCommand(argv: string[]): Promise<number> {
     ignoreProxy: true,
     cookieJar: new CookieJar(new MemoryKeyValueStore()),
     varEngine: VarEngine.withStaticMap(prepared.vars),
-    vars: prepared.vars
+    vars: prepared.vars,
+    requestId: located.req.id,
+    tokenStore: kv,
+    secretGet
   });
   const secrets = [
     ...envSecretValues(resolved.env, resolved.vars, prepared.vars),
     ...headerSecretValues(prepared.request),
-    ...literalAuthSecrets(prepared.request.auth)
+    ...literalAuthSecrets(prepared.request.auth),
+    ...authFieldSecrets(prepared.request.auth, prepared.vars),
+    ...await materializedAuthSecrets(prepared.request.auth, secretGet),
+    ...outboundAuthSecrets(sent.request?.headers)
   ];
   const assertions = assertionsForSend(sent, prepared.request);
   const extracts = extractsForSend(prepared.request, sent);
