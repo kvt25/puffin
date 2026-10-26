@@ -10,6 +10,7 @@ const checks = [
   require('./agent-invariants/yarn-lockfile'),
   require('./agent-invariants/webview-escapes'),
   require('./agent-invariants/reinstall'),
+  require('./agent-invariants/lm-tools'),
 ];
 
 const failures = [];

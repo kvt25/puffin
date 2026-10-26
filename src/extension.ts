@@ -191,6 +191,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       secretGet,
       tls: await readTls()
     }),
+    recordHistory: async (req, result, col) => {
+      await pushHistory(req, result, col);
+    },
     openReview: (draftId) => { reviewPanel.show(bridge, draftId); },
     readOAuthToken: async (requestId) => parseOAuth2Cache(await oauthStore.get(oauth2CacheKey(requestId)))?.accessToken
   });

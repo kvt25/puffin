@@ -41,7 +41,18 @@
     "Testing"
   ],
   "activationEvents": [
-    "onLanguage:http"
+    "onLanguage:http",
+    "onStartupFinished",
+    "onLanguageModelTool:puffin_getCapabilities",
+    "onLanguageModelTool:puffin_getContext",
+    "onLanguageModelTool:puffin_listRequests",
+    "onLanguageModelTool:puffin_stageDraft",
+    "onLanguageModelTool:puffin_reviewDraft",
+    "onLanguageModelTool:puffin_getReviewStatus",
+    "onLanguageModelTool:puffin_getRequestCode",
+    "onLanguageModelTool:puffin_getRunResult",
+    "onLanguageModelTool:puffin_draftFromChanges",
+    "onLanguageModelTool:puffin_runRequest"
   ],
   "main": "./out/extension.js",
   "bin": {
@@ -362,8 +373,10 @@
         "name": "puffin_getCapabilities",
         "displayName": "Puffin: Get capabilities",
         "toolReferenceName": "puffinGetCapabilities",
-        "modelDescription": "Return the Puffin draft-bundle schema, supported body types, checks, and integration limits. Does not read secrets or send requests.",
-        "userDescription": "Read which Puffin draft bundles this editor can stage.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(info)",
+        "modelDescription": "Start here. Describes the Puffin agent workflow: puffin_draftFromChanges or puffin_listRequests to find the request for a changed route, puffin_runRequest with env, variable, path-param, and header overrides that are not saved, then read status, timing, masked headers, a JSON body capped at 32KB, extracts, and assertions. Use your own database tool with the returned ids. Also returns the draft-bundle schema and limits. Does not read secret values or send by itself.",
+        "userDescription": "Read how to find a Puffin request, send it, and use the result.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -373,6 +386,8 @@
         "name": "puffin_getContext",
         "displayName": "Puffin: Get context",
         "toolReferenceName": "puffinGetContext",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(inspect)",
         "modelDescription": "Return the selected local environment, tenant, collection revisions, opaque auth references, request summaries (id, name, method, folder path, unresolved URL, header names), and environment variable names with a secret flag. Never returns secret values, history, or request bodies.",
         "userDescription": "Read the local Puffin environment and collection revisions.",
         "inputSchema": {
@@ -384,7 +399,9 @@
         "name": "puffin_listRequests",
         "displayName": "Puffin: List requests",
         "toolReferenceName": "puffinListRequests",
-        "modelDescription": "List saved requests (id, name, method, folder path, unresolved URL template, header names only) and environment variable names with a secret flag. Never returns values, bodies, or history.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(list-flat)",
+        "modelDescription": "List saved requests (id, name, method, folder path, unresolved URL template, header names only) and environment variable names with a secret flag. Use a returned id with puffin_runRequest. Never returns values, bodies, or history.",
         "userDescription": "List Puffin requests and variable names without values.",
         "inputSchema": {
           "type": "object",
@@ -400,7 +417,9 @@
         "name": "puffin_stageDraft",
         "displayName": "Puffin: Stage draft",
         "toolReferenceName": "puffinStageDraft",
-        "modelDescription": "Validate and stage a puffin.draftBundle.v1 bundle. Returns draftId, revision, and unresolved inputs. Does not save collections or send HTTP. Do not set approved.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(edit)",
+        "modelDescription": "Validate and stage a puffin.draftBundle.v1 bundle. Returns draftId, revision, and unresolved inputs. Does not save collections or send HTTP. Do not set approved. Pass the draftId to puffin_runRequest to send without saving.",
         "userDescription": "Stage a Puffin request draft for review.",
         "inputSchema": {
           "type": "object",
@@ -419,6 +438,8 @@
         "name": "puffin_reviewDraft",
         "displayName": "Puffin: Review draft",
         "toolReferenceName": "puffinReviewDraft",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(open-preview)",
         "modelDescription": "Open the editable Puffin review panel for a staged draft revision. The user decides Apply and Run. Do not set approved.",
         "userDescription": "Open a staged Puffin draft for review.",
         "inputSchema": {
@@ -441,6 +462,8 @@
         "name": "puffin_getReviewStatus",
         "displayName": "Puffin: Review status",
         "toolReferenceName": "puffinGetReviewStatus",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(checklist)",
         "modelDescription": "Report whether a Puffin review is pending, cancelled, applied, or running, plus generated request ids and run id. Does not return secrets or request bodies.",
         "userDescription": "Check whether a Puffin draft was applied or is still in review.",
         "inputSchema": {
@@ -459,6 +482,8 @@
         "name": "puffin_getRequestCode",
         "displayName": "Puffin: Request as code",
         "toolReferenceName": "puffinGetRequestCode",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(code)",
         "modelDescription": "Return a ready-to-run code snippet for one saved HTTP request. Variables are substituted unless keepPlaceholders is true. SecretStorage values, Authorization tokens, and OAuth2 access tokens are always replaced with <SECRET> placeholders. Never returns real secret values and does not send the request.",
         "userDescription": "Copy a Puffin request as code with secrets redacted.",
         "inputSchema": {
@@ -496,8 +521,10 @@
         "name": "puffin_getRunResult",
         "displayName": "Puffin: Run result",
         "toolReferenceName": "puffinGetRunResult",
-        "modelDescription": "Return a redacted Puffin run result: status, timing, assertion outcomes, and a bounded response preview. Never returns credentials or raw customer data.",
-        "userDescription": "Read the redacted result of a Puffin run.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(output)",
+        "modelDescription": "Return a Puffin run by runId from puffin_runRequest or a reviewed draft run. Includes status, timing, selected response headers, a JSON body capped at 32KB with a truncated flag, extract values, and assertion results. Secret values are <SECRET>. Never returns environment secret values.",
+        "userDescription": "Read a Puffin run: status, masked body, extracts, and assertions.",
         "inputSchema": {
           "type": "object",
           "required": [
@@ -514,8 +541,10 @@
         "name": "puffin_draftFromChanges",
         "displayName": "Puffin: Draft requests from changes",
         "toolReferenceName": "puffinDraftFromChanges",
-        "modelDescription": "Parse a unified diff or a git ref range for Spring, Express, and FastAPI route changes, then stage add/update request drafts in a Puffin collection. Does not save the collection or send HTTP. Pass diff, refRange (base..head, one ref, or empty for the working tree against HEAD), and collectionId.",
-        "userDescription": "Draft Puffin requests from changed routes.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(git-commit)",
+        "modelDescription": "Find the API that changed in git. Parse a unified diff or a git ref range for Spring, Express, and FastAPI route changes, then stage add/update request drafts. Returns a draftId. Does not save the collection or send HTTP. Next, call puffin_runRequest with that draftId or a saved request id. Pass diff, refRange (base..head, one ref, or empty for the working tree against HEAD), and collectionId.",
+        "userDescription": "Find changed routes and stage matching Puffin requests.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -530,6 +559,57 @@
             "collectionId": {
               "type": "string",
               "description": "Collection that receives the staged drafts. Omit to use the selected collection."
+            }
+          }
+        }
+      },
+      {
+        "name": "puffin_runRequest",
+        "displayName": "Puffin: Run request",
+        "toolReferenceName": "puffinRunRequest",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(play)",
+        "modelDescription": "Send one saved Puffin HTTP request, or every case in a staged draft, through Puffin. Pass id, requestId, or draftId. Optional env, variables, pathParams, and headers apply only to this send and are not saved. Applies the request auth, including inherited OAuth 2 client credentials (token fetch, cache, refresh) and AWS SigV4. Authorization code with PKCE stays in the editor. Returns status, timing, selected headers, a JSON body capped at 32KB (truncated when cut), extract values, and assertion results. Authorization and auth secrets are <SECRET>. Localhost, 127.0.0.1, and ::1 can skip the Allow prompt. Any other host asks the user before sending. Then use your own database tool with ids from extracts or the body. Puffin does not query databases and never returns environment secret values.",
+        "userDescription": "Send a Puffin request and read the masked result.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Saved request id or staged draft id."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Saved request id. Use this when id might be ambiguous."
+            },
+            "draftId": {
+              "type": "string",
+              "description": "Staged draft id from puffin_draftFromChanges or puffin_stageDraft. Sends the draft without saving the collection."
+            },
+            "env": {
+              "type": "string",
+              "description": "Environment name or id for this send only. Does not change the active environment."
+            },
+            "variables": {
+              "type": "object",
+              "description": "{{variable}} overrides for this send only. Not saved.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "pathParams": {
+              "type": "object",
+              "description": "Path parameters. Replaces {id}, :id, and {{id}} in the URL for this send only. Not saved.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "headers": {
+              "type": "object",
+              "description": "Header overrides, such as a tenant header, for this send only. Not saved.",
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           }
         }
@@ -704,6 +784,11 @@
           "type": "string",
           "default": "",
           "description": "Custom AI base URL for OpenAI-compatible gateways (leave empty for provider defaults)."
+        },
+        "puffin.agent.autoAllowLocalhost": {
+          "type": "boolean",
+          "default": true,
+          "description": "When enabled, puffin_runRequest sends to localhost, 127.0.0.1, and ::1 without an extra confirmation. Requests to any other host still ask you to allow the send. Set to false to confirm every send."
         }
       }
     },

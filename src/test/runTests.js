@@ -766,6 +766,9 @@ async function main() {
   const { runRouteDraftTests } = require('../../out/test/routeDraft');
   await runRouteDraftTests(test);
 
+  const { runCliSendTests } = require('../../out/test/cliSend');
+  await runCliSendTests(test);
+
   console.log('\n== LIVE WS + SSE smoke test ==');
   await test('websocket echo over dispatchRequest', async () => {
     const WebSocket = require('ws');

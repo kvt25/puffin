@@ -13,18 +13,24 @@ function toolResult(value: unknown): vscode.LanguageModelToolResult {
 function tool<T>(message: string, run: (input: T) => Promise<unknown> | unknown): vscode.LanguageModelTool<T> {
   return {
     prepareInvocation: () => ({ invocationMessage: message }),
-    invoke: async (options) => {
-      try {
-        if (containsApproved(options.input)) {
-          return toolResult({ ok: false, error: 'agent-approval-rejected' });
-        }
-        return toolResult(await run(options.input));
-      } catch (err) {
-        const messageText = err instanceof Error ? err.message : String(err);
-        return toolResult({ ok: false, error: messageText });
-      }
-    }
+    invoke: async (options) => invokeTool(options.input, () => run(options.input))
   };
+}
+
+async function invokeTool(input: unknown, run: () => Promise<unknown> | unknown): Promise<vscode.LanguageModelToolResult> {
+  try {
+    if (containsApproved(input)) return toolResult({ ok: false, error: 'agent-approval-rejected' });
+    return toolResult(await run());
+  } catch (err) {
+    const messageText = err instanceof Error ? err.message : String(err);
+    return toolResult({ ok: false, error: messageText });
+  }
+}
+
+function autoAllowLocalhost(): boolean {
+  const config = vscode.workspace?.getConfiguration?.('puffin');
+  if (!config) return true;
+  return config.get<boolean>('agent.autoAllowLocalhost', true) !== false;
 }
 
 export interface DraftFromChangesInput {
@@ -87,6 +93,15 @@ export function registerAgentTools(
         if (!deps?.draftFromChanges) return { ok: false, error: 'Draft from changes is not available.' };
         return deps.draftFromChanges(input || {});
       }
-    ))
+    )),
+    vscode.lm.registerTool('puffin_runRequest', {
+      prepareInvocation: async (options) => {
+        const prepared = await bridge.prepareRunRequest(options.input, { autoAllowLocalhost: autoAllowLocalhost() });
+        const invocation: vscode.PreparedToolInvocation = { invocationMessage: prepared.invocationMessage };
+        if (prepared.confirmationMessages) invocation.confirmationMessages = prepared.confirmationMessages;
+        return invocation;
+      },
+      invoke: (options) => invokeTool(options.input, () => bridge.runRequest(options.input))
+    })
   );
 }

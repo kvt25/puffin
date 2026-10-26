@@ -10,6 +10,9 @@ import {
 } from '../agent/bridge';
 import { agentSendOptions } from '../agent/http';
 import { isLocalHttpUrl, readJsonPointer } from '../agent/safety';
+import { AGENT_BODY_CAP } from '../agent/agentResult';
+import { isFreeLocalUrl, shouldConfirmRequest } from '../agent/runRequest';
+import { RunHistoryStore } from '../runHistory';
 import { loadDraftBundleSchema } from '../agent/schema';
 import { reviewPanelHtml } from '../agent/reviewHtml';
 import { TLRequest, genId, now } from '../models';
@@ -456,6 +459,12 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     assert.ok((caps.checks as string[]).includes('equals'));
     assert.ok((caps.bodyTypes as string[]).includes('multipart'));
     assert.ok((caps.snippetLanguages as string[]).includes('python-requests'));
+    const workflow = caps.workflow as string[];
+    assert.ok(workflow.some(step => step.includes('puffin_draftFromChanges') && step.includes('puffin_listRequests')));
+    assert.ok(workflow.some(step => step.includes('puffin_runRequest') && step.includes('not saved')));
+    assert.ok(workflow.some(step => step.includes('client credentials') && step.includes('SigV4')));
+    assert.ok(workflow.some(step => step.includes('<SECRET>') && step.includes('extracts')));
+    assert.ok(workflow.some(step => step.includes('database')));
   });
 
   await test('request code redacts secrets even when includeSecrets is set', async () => {
@@ -503,9 +512,289 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     assert.ok(saved.assertions?.some(row => row.op === 'exists' && row.pointer === '/id'));
     assert.ok(saved.assertions?.some(row => row.op === 'equals' && row.pointer === '/n'));
   });
+
+  await test('confirmation skips localhost by default and asks for every other host', () => {
+    assert.strictEqual(isFreeLocalUrl('http://127.0.0.1:9/a'), true);
+    assert.strictEqual(isFreeLocalUrl('http://localhost/a'), true);
+    assert.strictEqual(isFreeLocalUrl('http://[::1]/a'), true);
+    assert.strictEqual(isFreeLocalUrl('https://127.0.0.1/a'), true);
+    assert.strictEqual(isFreeLocalUrl('http://127.0.0.2/a'), false);
+    assert.strictEqual(isFreeLocalUrl('http://api.localhost/a'), false);
+    assert.strictEqual(isFreeLocalUrl('https://example.com/a'), false);
+    assert.strictEqual(isFreeLocalUrl('http://user:pass@127.0.0.1/a'), false);
+    assert.strictEqual(shouldConfirmRequest('http://localhost:3000/users', true), false);
+    assert.strictEqual(shouldConfirmRequest('http://127.0.0.1/users', true), false);
+    assert.strictEqual(shouldConfirmRequest('http://[::1]/users', true), false);
+    assert.strictEqual(shouldConfirmRequest('http://127.0.0.1/users', false), true);
+    assert.strictEqual(shouldConfirmRequest('https://example.com/users', true), true);
+  });
+
+  await test('puffin_runRequest sends with unsaved overrides, masks, caps, and records history', async () => {
+    const seen: { url?: string; tenant?: string; trace?: string; auth?: string }[] = [];
+    const server = http.createServer((req, res) => {
+      seen.push({
+        url: req.url,
+        tenant: req.headers['x-tenant'] as string | undefined,
+        trace: req.headers['x-trace'] as string | undefined,
+        auth: req.headers.authorization
+      });
+      const body = JSON.stringify({
+        id: 'user-42',
+        token: SECRET,
+        note: `echo ${SECRET}`,
+        pad: 'x'.repeat(40_000)
+      });
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'x-request-id': 'req-9',
+        'x-token': SECRET
+      });
+      res.end(body);
+    });
+    await listen(server);
+    const port = (server.address() as { port: number }).port;
+    try {
+      const h = await harness(realSend, { history: true });
+      const other = await h.store.addEnvironment('other', [{ key: 'base', value: 'http://127.0.0.1:1', enabled: true }]);
+      const local = await h.store.addEnvironment('local', [
+        { key: 'base', value: `http://127.0.0.1:${port}`, enabled: true },
+        { key: 'tenant', value: 'stored-tenant', enabled: true }
+      ]);
+      h.store.setSecrets(local, [{ id: 'sec1', key: 'apiToken' }]);
+      await h.store.updateEnvironment(local);
+      h.secrets.set('sec1', SECRET);
+      await h.store.saveActiveEnvironment(other.id);
+      const col = await h.store.addCollection('Local');
+      const saved = request('Get user', '{{base}}/users/{id}', { type: 'bearer', bearer: { token: '{{apiToken}}' } });
+      saved.headers = [
+        { key: 'X-Tenant', value: 'stored', enabled: true },
+        { key: 'X-Trace', value: '{{trace}}', enabled: true }
+      ];
+      saved.assertions = [{ status: 200, enabled: true }];
+      saved.extracts = [{ id: 'ex1', name: 'userId', path: '/id', scope: 'environment', source: 'json', enabled: true }];
+      await h.store.addChild(col.root.id, saved);
+      const beforeReq = JSON.stringify(h.store.findRequest(saved.id)!.req);
+      const beforeEnv = JSON.stringify(h.store.findEnvironment(local.id));
+      const beforeActive = h.store.activeEnvironmentId;
+
+      const remotePrep = await h.bridge.prepareRunRequest(
+        { requestId: saved.id, env: 'local', variables: { base: 'https://example.com' } },
+        { autoAllowLocalhost: true }
+      );
+      assert.ok(remotePrep.confirmationMessages);
+      assert.ok(remotePrep.confirmationMessages!.message.includes('example.com'));
+      assert.strictEqual(h.sends, 0);
+
+      const localPrep = await h.bridge.prepareRunRequest(
+        { requestId: saved.id, env: 'local', pathParams: { id: '42' } },
+        { autoAllowLocalhost: true }
+      );
+      assert.strictEqual(localPrep.confirmationMessages, undefined);
+      assert.ok(localPrep.invocationMessage.includes('Get user'));
+      const forced = await h.bridge.prepareRunRequest(
+        { requestId: saved.id, env: 'local', pathParams: { id: '42' } },
+        { autoAllowLocalhost: false }
+      );
+      assert.ok(forced.confirmationMessages);
+      assert.strictEqual(h.sends, 0);
+
+      const result = await h.bridge.runRequest({
+        id: saved.id,
+        env: 'local',
+        pathParams: { id: '42' },
+        variables: { trace: 't-1' },
+        headers: { 'X-Tenant': 'acme' }
+      }) as {
+        ok: boolean;
+        runId: string;
+        status: string;
+        httpStatus: number;
+        timing: { durationMs: number };
+        headers: Record<string, string>;
+        body: { json?: unknown; text: string; truncated: boolean; bytes: number };
+        extracts: { name: string; value: string }[];
+        assertions: { name: string; pass: boolean }[];
+        url: string;
+      };
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.strictEqual(result.status, 'passed');
+      assert.strictEqual(result.httpStatus, 200);
+      assert.ok(result.timing.durationMs >= 0);
+      assert.strictEqual(seen.length, 1);
+      assert.strictEqual(seen[0].url, '/users/42');
+      assert.strictEqual(seen[0].tenant, 'acme');
+      assert.strictEqual(seen[0].trace, 't-1');
+      assert.strictEqual(seen[0].auth, `Bearer ${SECRET}`);
+      assert.strictEqual(result.body.truncated, true);
+      assert.ok(result.body.bytes > AGENT_BODY_CAP);
+      assert.ok(Buffer.byteLength(result.body.text, 'utf8') <= AGENT_BODY_CAP);
+      assert.strictEqual(result.body.json, undefined);
+      assert.ok(result.body.text.includes('<SECRET>'));
+      assert.strictEqual(JSON.stringify(result).includes(SECRET), false);
+      assert.strictEqual(result.headers['x-request-id'], 'req-9');
+      assert.strictEqual(result.headers['x-token'], '<SECRET>');
+      assert.ok(String(result.headers['content-type']).includes('json'));
+      assert.deepStrictEqual(result.extracts, [{ name: 'userId', value: 'user-42', scope: 'environment', source: 'json' }]);
+      assert.ok(result.assertions.every(item => item.pass));
+      assert.ok(result.url.includes('/users/42'));
+      const again = h.bridge.runResult(result.runId);
+      assert.strictEqual(again.status, 'passed');
+      assert.strictEqual(JSON.stringify(again).includes(SECRET), false);
+      assert.strictEqual(JSON.stringify(h.store.findRequest(saved.id)!.req), beforeReq);
+      assert.strictEqual(JSON.stringify(h.store.findEnvironment(local.id)), beforeEnv);
+      assert.strictEqual(h.store.activeEnvironmentId, beforeActive);
+      assert.strictEqual(h.store.findEnvironment(local.id)!.variables.find(item => item.key === 'tenant')!.value, 'stored-tenant');
+      assert.strictEqual(h.store.findEnvironment(local.id)!.variables.some(item => item.key === 'userId'), false);
+      assert.ok(h.store.history.some(entry => entry.requestId === saved.id && entry.status === 200));
+      assert.ok(h.runHistory && h.runHistory.entries(saved.id).length === 1);
+
+      const childrenBefore = h.store.findCollection(col.id)!.root.children.length;
+      const staged = h.bridge.stageDraft({
+        schemaVersion: 'puffin.draftBundle.v1',
+        bundleId: 'draft-run',
+        targetCollection: { id: col.id },
+        inputs: [{ key: 'itemId', required: true }],
+        cases: [{
+          caseKey: 'created',
+          name: 'Created',
+          method: 'GET',
+          url: `http://127.0.0.1:${port}/items/{{input.itemId}}`
+        }]
+      }) as { ok: boolean; draftId: string; reviewId: string };
+      assert.strictEqual(staged.ok, true, JSON.stringify(staged));
+      const drafted = await h.bridge.runRequest({ draftId: staged.draftId, pathParams: { itemId: '7' } }) as { status: string; httpStatus: number };
+      assert.strictEqual(drafted.status, 'passed', JSON.stringify(drafted));
+      assert.strictEqual(drafted.httpStatus, 200);
+      assert.ok(seen.some(hit => hit.url === '/items/7'));
+      assert.strictEqual(h.store.findCollection(col.id)!.root.children.length, childrenBefore);
+      const state = await h.bridge.panelState(staged.draftId);
+      const inputs = state?.inputs as { key: string; value: string }[];
+      assert.strictEqual(inputs.find(item => item.key === 'itemId')!.value, '');
+      assert.strictEqual(h.bridge.reviewStatus(staged.reviewId).status, 'pending');
+    } finally {
+      server.close();
+    }
+  });
+
+  await test('puffin_runRequest fetches client credentials, signs SigV4, and masks Authorization', async () => {
+    const hits: { url?: string; authorization?: string; grant?: string }[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => {
+        const url = req.url || '';
+        const body = Buffer.concat(chunks).toString('utf8');
+        const grant = new URLSearchParams(body).get('grant_type') || '';
+        const authorization = req.headers.authorization || '';
+        hits.push({ url, authorization, grant });
+        if (url.startsWith('/token')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ access_token: 'access-agent-1', expires_in: 3600, token_type: 'bearer' }));
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          authorization
+        });
+        res.end(JSON.stringify({ echo: authorization, note: 'ok' }));
+      });
+    });
+    await listen(server);
+    const port = (server.address() as { port: number }).port;
+    const tokenStore = new Map<string, string>();
+    try {
+      let bridgeSecrets = new Map<string, string>();
+      const h = await harness(async (req, ctx) => sendRequest(req, {
+        ...agentSendOptions({
+          timeoutMs: 2000,
+          cookieJar: { headerFor: () => undefined, storeFromResponse: () => {} } as never,
+          varEngine: new VarEngine(() => [], async () => undefined, () => null),
+          vars: ctx.vars,
+          signal: ctx.signal
+        }),
+        requestId: req.id,
+        tokenStore: {
+          get: async (key) => tokenStore.get(key),
+          store: async (key, value) => { tokenStore.set(key, value); }
+        },
+        secretGet: async (id) => bridgeSecrets.get(id)
+      }), { history: false });
+      bridgeSecrets = h.secrets;
+      const local = await h.store.addEnvironment('local', [
+        { key: 'base', value: `http://127.0.0.1:${port}`, enabled: true },
+        { key: 'accessKeyId', value: 'AKIDEXAMPLE', enabled: true }
+      ]);
+      h.store.setSecrets(local, [{ id: 'sec-aws', key: 'awsSecret' }]);
+      local.auth = {
+        type: 'awssigv4',
+        awssigv4: {
+          accessKeyId: '{{accessKeyId}}',
+          secretAccessKey: '{{awsSecret}}',
+          region: 'us-east-1',
+          service: 'service'
+        }
+      };
+      await h.store.updateEnvironment(local);
+      h.secrets.set('sec-client', 'agent-client-secret');
+      h.secrets.set('sec-aws', 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY');
+      await h.store.saveActiveEnvironment(local.id);
+      const col = await h.store.addCollection('Auth');
+      const token = request('Token', '{{base}}/api', {
+        type: 'oauth2',
+        oauth2: {
+          grantType: 'client_credentials',
+          accessTokenUrl: `http://127.0.0.1:${port}/token`,
+          clientId: 'agent-app',
+          clientSecret: 'secret:sec-client',
+          scope: 'read'
+        }
+      });
+      const signed = request('Signed', '{{base}}/signed', { type: 'inherit' });
+      await h.store.addChild(col.root.id, token);
+      await h.store.addChild(col.root.id, signed);
+      const before = JSON.stringify(h.store.findRequest(token.id)!.req);
+
+      const oauth = await h.bridge.runRequest({ requestId: token.id, env: 'local' }) as {
+        status: string;
+        httpStatus: number;
+        headers: Record<string, string>;
+        body: { json?: { echo?: string } };
+      };
+      assert.strictEqual(oauth.status, 'passed', JSON.stringify(oauth));
+      assert.strictEqual(oauth.httpStatus, 200);
+      assert.strictEqual(hits.filter(hit => hit.grant === 'client_credentials').length, 1);
+      assert.ok(hits.some(hit => hit.authorization === 'Bearer access-agent-1'));
+      assert.strictEqual(oauth.headers.authorization, '<SECRET>');
+      assert.strictEqual(oauth.body.json && oauth.body.json.echo, '<SECRET>');
+      assert.strictEqual(JSON.stringify(oauth).includes('access-agent-1'), false);
+      assert.strictEqual(JSON.stringify(oauth).includes('agent-client-secret'), false);
+
+      const again = await h.bridge.runRequest({ requestId: token.id, env: 'local' }) as { status: string };
+      assert.strictEqual(again.status, 'passed', JSON.stringify(again));
+      assert.strictEqual(hits.filter(hit => hit.grant === 'client_credentials').length, 1);
+      assert.strictEqual(JSON.stringify(h.store.findRequest(token.id)!.req), before);
+
+      const sig = await h.bridge.runRequest({ requestId: signed.id, env: 'local' }) as {
+        status: string;
+        headers: Record<string, string>;
+        body: { json?: { echo?: string } };
+      };
+      assert.strictEqual(sig.status, 'passed', JSON.stringify(sig));
+      const signedHit = hits.find(hit => hit.url === '/signed');
+      const signedAuthorization = signedHit?.authorization || '';
+      assert.ok(signedAuthorization.startsWith('AWS4-HMAC-SHA256'), JSON.stringify(hits));
+      assert.strictEqual(signedAuthorization.includes('wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'), false);
+      assert.strictEqual(sig.headers.authorization, '<SECRET>');
+      assert.strictEqual(sig.body.json && sig.body.json.echo, '<SECRET>');
+      assert.strictEqual(JSON.stringify(sig).includes('wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'), false);
+      assert.strictEqual(JSON.stringify(sig).includes('AWS4-HMAC-SHA256'), false);
+    } finally {
+      server.close();
+    }
+  });
 }
 
-async function harness(send?: AgentBridgeDeps['send']): Promise<{
+async function harness(send?: AgentBridgeDeps['send'], opts?: { history?: boolean }): Promise<{
   store: Store;
   file: string;
   secrets: Map<string, string>;
@@ -513,6 +802,7 @@ async function harness(send?: AgentBridgeDeps['send']): Promise<{
   sends: number;
   opened: number;
   lastReq?: TLRequest;
+  runHistory?: RunHistoryStore;
 }> {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'puffin-agent-'));
   const file = path.join(dir, 'puffin-data.json');
@@ -524,6 +814,10 @@ async function harness(send?: AgentBridgeDeps['send']): Promise<{
     async (id) => secrets.get(id),
     () => store.activeEnvironmentId
   );
+  const runHistory = opts?.history
+    ? new RunHistoryStore({ filePath: path.join(dir, 'run-history.json'), gitignore: false })
+    : undefined;
+  if (runHistory) await runHistory.load();
   const state = { sends: 0, opened: 0, lastReq: undefined as TLRequest | undefined };
   const bridge = new AgentBridge({
     store,
@@ -532,6 +826,28 @@ async function harness(send?: AgentBridgeDeps['send']): Promise<{
     selectedCollectionId: () => store.collections[0]?.id ?? null,
     resolveVars: (col) => engine.resolve(col?.envIds ?? null),
     openReview: () => { state.opened += 1; },
+    recordHistory: runHistory ? async (req, result, col) => {
+      await store.pushHistory({
+        id: `hist_${req.id}_${store.history.length}`,
+        requestId: req.id,
+        requestName: req.name,
+        collectionName: col?.name,
+        method: req.method,
+        url: result.request.url,
+        status: result.response?.status ?? 0,
+        statusText: result.error ? 'ERROR' : (result.response?.statusText || ''),
+        ok: !!result.response && result.response.status < 400,
+        timeMs: result.response?.timeMs ?? 0,
+        sizeBytes: result.response?.sizeBytes ?? 0,
+        at: Date.now()
+      });
+      await runHistory.record(req.id, {
+        status: result.response?.status,
+        durationMs: result.response?.timeMs ?? 0,
+        error: result.error,
+        tests: result.tests
+      });
+    } : undefined,
     send: async (req, ctx) => {
       state.sends += 1;
       state.lastReq = req;
@@ -552,6 +868,7 @@ async function harness(send?: AgentBridgeDeps['send']): Promise<{
     file,
     secrets,
     bridge,
+    runHistory,
     get sends() { return state.sends; },
     get opened() { return state.opened; },
     get lastReq() { return state.lastReq; }

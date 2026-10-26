@@ -1,0 +1,16 @@
+{
+  "name": "lm-tools-hidden",
+  "activationEvents": [
+    "onLanguage:http"
+  ],
+  "contributes": {
+    "languageModelTools": [
+      {
+        "name": "puffin_getCapabilities",
+        "displayName": "Puffin: Get capabilities",
+        "modelDescription": "short",
+        "userDescription": "Read capabilities."
+      }
+    ]
+  }
+}

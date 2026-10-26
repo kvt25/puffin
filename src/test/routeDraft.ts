@@ -938,9 +938,36 @@ export async function runRouteDraftTests(test: TestFn): Promise<void> {
     }
     assert.strictEqual(/approved/i.test(JSON.stringify(tool!.inputSchema)), false);
     const lmTools = fs.readFileSync(path.join(root, 'src', 'agent', 'lmTools.ts'), 'utf8');
-    for (const declared of pkg.contributes.languageModelTools) {
+    const pkgRaw = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      activationEvents: string[];
+      contributes: {
+        configuration: { properties: Record<string, { default?: unknown }> };
+        languageModelTools: {
+          name: string;
+          canBeReferencedInPrompt?: boolean;
+          icon?: string;
+          userDescription?: string;
+          modelDescription?: string;
+          inputSchema?: { properties?: Record<string, unknown> };
+        }[];
+      };
+    };
+    assert.ok(pkgRaw.activationEvents.includes('onStartupFinished'));
+    assert.strictEqual(pkgRaw.contributes.configuration.properties['puffin.agent.autoAllowLocalhost'].default, true);
+    for (const declared of pkgRaw.contributes.languageModelTools) {
+      assert.strictEqual(declared.canBeReferencedInPrompt, true, declared.name);
+      assert.ok(declared.icon && declared.icon.startsWith('$('), `${declared.name} icon`);
+      assert.ok(declared.userDescription && declared.userDescription.length > 5, declared.name);
+      assert.ok(declared.modelDescription && declared.modelDescription.length > 40, declared.name);
+      assert.ok(pkgRaw.activationEvents.includes(`onLanguageModelTool:${declared.name}`), declared.name);
       assert.ok(lmTools.includes(`registerTool('${declared.name}'`), `${declared.name} is not registered in lmTools.ts`);
     }
+    const runTool = pkgRaw.contributes.languageModelTools.find(item => item.name === 'puffin_runRequest');
+    assert.ok(runTool, 'puffin_runRequest missing');
+    assert.deepStrictEqual(Object.keys(runTool!.inputSchema?.properties || {}).sort(), [
+      'draftId', 'env', 'headers', 'id', 'pathParams', 'requestId', 'variables'
+    ]);
+    assert.ok(lmTools.includes('confirmationMessages'));
   });
 }
 

@@ -29,6 +29,8 @@ run_fail escapes scripts/fixtures/agent-mistakes/webview-nested-escapes \
   "nested template newline escapes in webview JS (c27436f^)"
 run_fail reinstall scripts/fixtures/agent-mistakes/missing-reinstall \
   "yarn reinstall script and rule removed"
+run_fail lm-tools scripts/fixtures/agent-mistakes/lm-tools-hidden \
+  "LM tools hidden from Copilot (no puffin_runRequest, no canBeReferencedInPrompt)"
 
 echo ""
 echo "== proof (expect PASS): live repo =="
