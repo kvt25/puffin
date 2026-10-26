@@ -774,6 +774,9 @@
     "yaml": "^2.9.0"
   },
   "resolutions": {
-    "ip-address": "^10.7.4"
+    "ip-address": "^10.7.4",
+    "follow-redirects": "^1.16.1",
+    "@azure/msal-node": "^7.1.0",
+    "serialize-javascript": "^7.1.3"
   }
 }

@@ -39,6 +39,10 @@ Product screenshots are not in this release yet. Capture the real VS Code UI and
 - **OpenAPI**: import 3.x documents, export collections as OpenAPI 3.0, and check live responses for contract drift
 - **BYOK AI**: explain responses, generate `pm.test` assertions with your own key (OpenAI-compatible or Anthropic)
 
+## Security
+
+HTTP sends use axios with `maxRedirects: 10` when redirects are enabled. `src/sender.ts` does not remove `Authorization`, `Proxy-Authorization`, or `Cookie` before a redirect. Those headers are dropped by `follow-redirects` 1.16.1 or newer when the next hop is a less secure protocol or a different domain that is not a subdomain. Yarn `resolutions` keep that package, plus dev-only packages whose parents cannot reach a patched release (`@azure/msal-node`, `serialize-javascript`). Other advisory fixes are locked to the newest version the parent already allows. CI pins `actions/checkout` and `actions/setup-node` to full commit SHAs.
+
 ## Privacy
 
 Collections, environments, history, and secrets stay on your machine. Secret variables use VS Code SecretStorage and are not written to the data file. Puffin does not send telemetry and does not require an account.
