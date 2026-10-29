@@ -11,6 +11,7 @@ const checks = [
   require('./agent-invariants/webview-escapes'),
   require('./agent-invariants/reinstall'),
   require('./agent-invariants/lm-tools'),
+  require('./agent-invariants/agent-workflow'),
 ];
 
 const failures = [];
