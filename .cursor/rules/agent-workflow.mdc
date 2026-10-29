@@ -1,0 +1,20 @@
+---
+description: Standing cloud-agent workflow — CI, skills, README, proof, yarn, draft PRs
+alwaysApply: true
+---
+
+# Cloud agent workflow
+
+Follow these on every cloud-agent run. Package-manager and commit rules in `AGENTS.md` still apply (yarn only, do not commit `*.vsix` or `package-lock.json`).
+
+1. Do not subscribe to or watch GitHub CI. Do not run `gh pr checks --watch`. Finish the run after pushing. The maintainer verifies CI.
+
+2. Do not apply user skills (for example plan-build-review) unless the task prompt names them.
+
+3. Every feature PR updates `README.md` to document the change. A docs-only or rules-only PR does not, unless `README.md` already documents that workflow.
+
+4. Proof before merge: the PR body must include concrete evidence that the change works. That means a UI screenshot or before/after for visual work, or a short CLI/test transcript for non-UI work. Save it as an artifact too. CI green alone is not enough.
+
+5. Use yarn only. Run tests and `yarn check:agents` before pushing. Resolve conflicts with `main` by merging `origin/main`, never rebase or force-push.
+
+6. Open PRs as drafts and never merge them.

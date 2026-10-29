@@ -31,6 +31,7 @@ When the operator corrects a repeated mistake, fix it at the highest level that 
 | In webview scripts embedded in TS templates, write `.split('\\n')` / `.join('\\n')` not `'\n'` | `yarn check:agents` (`webview-escapes.js`) | Lint/CI | Ideal fix is extracting client JS out of templates (architecture); not done yet to keep the change small |
 | After code changes that should show in VS Code, run `yarn reinstall` — do not tell the user to Reload Window | `.cursor/rules/reinstall-vscode.mdc` (alwaysApply) + `reinstall.js` keeps script/rule present | Docs + script presence | Cannot lint agent speech; switching to Extension Development Host would change how the operator runs the extension |
 | Language-model tools stay visible to editor agents. Every `languageModelTools` entry has `canBeReferencedInPrompt: true`, a `userDescription`, an `icon`, and a `modelDescription`. `puffin_runRequest` is contributed and registered, and `prepareInvocation` returns `confirmationMessages`. `activationEvents` includes `onStartupFinished` and `onLanguageModelTool:<name>` so tools register without opening a `.http` file | `yarn check:agents` (`lm-tools.js`) | Lint/CI | Visibility is package.json metadata plus a registration string; a generated contribution schema would be a larger change than the lint |
+| Cloud-agent run workflow: do not watch CI, apply user skills only when the prompt names them, update `README.md` on feature PRs, put proof in the PR body, yarn plus tests before push, merge `origin/main`, draft PRs and do not merge | `.cursor/rules/agent-workflow.mdc` (`alwaysApply: true`) + `workflow.js` keeps that rule and the AGENTS.md pointer | Docs + script presence | Cannot lint whether an agent watches CI or merges a PR; the check only keeps the always-applied rule from being deleted |
 
 ## Agent catalog
 
@@ -46,6 +47,10 @@ Editor agents (GitHub Copilot agent mode and other VS Code language-model tools)
 ## Git
 
 Prefer small commits on a branch. Do **not** force-push or push unless the user asks. Do not commit `*.vsix` or `package-lock.json`.
+
+## Cloud agent workflow
+
+Standing run rules are `.cursor/rules/agent-workflow.mdc` (`alwaysApply: true`): do not subscribe to or watch CI, apply user skills only when the task prompt names them, update `README.md` on feature PRs, include proof in the PR body, use yarn and merge `origin/main`, and open draft PRs without merging.
 
 ## Verify skill
 
