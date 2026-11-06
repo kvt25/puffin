@@ -203,13 +203,33 @@ export function snippetForRequest(
  * removed from Authorization fields by the resolver.
  */
 export function scrubSecretValues(text: string, secrets: string[]): string {
-  const values = [...new Set(secrets.filter(value => value && value.length >= 4))]
-    .sort((a, b) => b.length - a.length);
+  const values = secretMatchForms(secrets);
   let out = text;
   for (const value of values) {
     if (out.includes(value)) out = out.split(value).join(SECRET_PLACEHOLDER);
   }
   return out;
+}
+
+/** Raw secrets plus the query encodings a URL can show instead of the raw value. */
+function secretMatchForms(secrets: string[]): string[] {
+  const forms = new Set<string>();
+  for (const value of secrets) {
+    if (!value || value.length < 4) continue;
+    forms.add(value);
+    addEncodedForm(forms, value, encodeURIComponent(value));
+    const query = new URLSearchParams([['q', value]]).toString();
+    if (query.startsWith('q=')) addEncodedForm(forms, value, query.slice(2));
+  }
+  return [...forms].sort((a, b) => b.length - a.length);
+}
+
+function addEncodedForm(forms: Set<string>, raw: string, encoded: string): void {
+  if (!encoded || encoded === raw || encoded.length < 4) return;
+  forms.add(encoded);
+  if (!encoded.includes('%')) return;
+  forms.add(encoded.replace(/%[0-9A-Fa-f]{2}/g, match => match.toUpperCase()));
+  forms.add(encoded.replace(/%[0-9A-Fa-f]{2}/g, match => match.toLowerCase()));
 }
 
 export interface GeneratedCode {

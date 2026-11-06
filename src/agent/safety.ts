@@ -62,12 +62,14 @@ export function redactText(text: string, secrets: string[]): string {
   return out;
 }
 
-export function redactJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactJson);
+export function redactJson(value: unknown, secrets: string[] = []): unknown {
+  if (typeof value === 'string') return redactText(value, secrets);
+  if (Array.isArray(value)) return value.map(item => redactJson(item, secrets));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = SECRET_KEY.test(key) ? '[redacted]' : redactJson(child);
+      const safeKey = redactText(key, secrets);
+      out[safeKey] = SECRET_KEY.test(key) ? '[redacted]' : redactJson(child, secrets);
     }
     return out;
   }
@@ -80,7 +82,7 @@ export function boundPreview(body: string, secrets: string[]): string {
   const trimmed = text.trim();
   if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
     try {
-      text = JSON.stringify(redactJson(JSON.parse(text)));
+      text = JSON.stringify(redactJson(JSON.parse(text), secrets));
     } catch {
       /* keep raw text */
     }

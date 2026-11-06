@@ -383,6 +383,79 @@ async function main() {
     const result = await sendRequest(mkReq({ method: 'GET', url: `${base}/redirect` }), sendOpts(engine, vars));
     assert.strictEqual(result.response.status, 200);
   });
+  await test('credentials are dropped on a suffix-host redirect and cookies stay on the host that set them', async () => {
+    const dns = require('dns');
+    const originalLookup = dns.lookup;
+    dns.lookup = function (hostname, options, callback) {
+      if (typeof options === 'function') {
+        callback = options;
+        options = {};
+      }
+      if (hostname === 'example.test' || hostname === 'evil.example.test') {
+        if (options && options.all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+        else callback(null, '127.0.0.1', 4);
+        return;
+      }
+      return originalLookup.call(dns, hostname, options, callback);
+    };
+    const names = http.createServer((req, res) => {
+      const host = String(req.headers.host || '');
+      const landed = names.address();
+      const port = landed && typeof landed === 'object' ? landed.port : 0;
+      if (host.startsWith('example.test') && req.url === '/hop') {
+        res.writeHead(302, { Location: `http://evil.example.test:${port}/cred` });
+        res.end();
+        return;
+      }
+      if (host.startsWith('example.test') && req.url === '/same') {
+        res.writeHead(302, { Location: `http://example.test:${port}/land` });
+        res.end();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/cred') res.setHeader('Set-Cookie', 'sid=from-evil');
+      if (req.url === '/land') res.setHeader('Set-Cookie', 'sid=from-same');
+      res.end(JSON.stringify({
+        authorization: req.headers.authorization || '',
+        cookie: req.headers.cookie || ''
+      }));
+    });
+    try {
+      await new Promise(resolve => names.listen(0, '127.0.0.1', resolve));
+      const namedPort = names.address().port;
+      const { engine, vars } = engineOf({});
+      const { CookieJar } = require('../../out/sender');
+      const jar = new CookieJar(fakeSecrets());
+      const opts = {
+        timeoutMs: 5000, followRedirects: true, rememberCookies: true, cookieJar: jar, varEngine: engine, vars
+      };
+      const token = 'Bearer suffix-secret-token';
+      const crossed = await sendRequest(mkReq({
+        method: 'GET',
+        url: `http://example.test:${namedPort}/hop`,
+        headers: [{ key: 'Authorization', value: token }, { key: 'Cookie', value: 'session=suffix-secret-token' }]
+      }), opts);
+      assert.strictEqual(crossed.response && crossed.response.status, 200, crossed.error);
+      const crossedBody = JSON.parse(crossed.response.bodyText);
+      assert.strictEqual(crossedBody.authorization, '');
+      assert.strictEqual(crossedBody.cookie, '');
+      assert.ok(jar.headerFor(`http://evil.example.test:${namedPort}/cred`)?.includes('sid=from-evil'));
+      assert.strictEqual(jar.headerFor(`http://example.test:${namedPort}/hop`), undefined);
+
+      const stayed = await sendRequest(mkReq({
+        method: 'GET',
+        url: `http://example.test:${namedPort}/same`,
+        headers: [{ key: 'Authorization', value: token }, { key: 'Cookie', value: 'session=suffix-secret-token' }]
+      }), opts);
+      const stayedBody = JSON.parse(stayed.response.bodyText);
+      assert.strictEqual(stayedBody.authorization, token);
+      assert.strictEqual(stayedBody.cookie, 'session=suffix-secret-token');
+      assert.ok(jar.headerFor(`http://example.test:${namedPort}/land`)?.includes('sid=from-same'));
+    } finally {
+      dns.lookup = originalLookup;
+      await new Promise(resolve => names.close(() => resolve()));
+    }
+  });
   await test('cookies remembered across two sends', async () => {
     const { engine, vars } = engineOf({});
     const jar = new (require('../../out/sender').CookieJar)(fakeSecrets());

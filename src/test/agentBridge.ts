@@ -10,7 +10,7 @@ import {
 } from '../agent/bridge';
 import { agentSendOptions } from '../agent/http';
 import { isLocalHttpUrl, readJsonPointer } from '../agent/safety';
-import { AGENT_BODY_CAP } from '../agent/agentResult';
+import { AGENT_BODY_CAP, capBody, shapeAgentResponse } from '../agent/agentResult';
 import { isFreeLocalUrl, shouldConfirmRequest } from '../agent/runRequest';
 import { RunHistoryStore } from '../runHistory';
 import { loadDraftBundleSchema } from '../agent/schema';
@@ -114,6 +114,77 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     const staged = h.bridge.stageDraft(textBundle) as { ok: boolean };
     assert.strictEqual(staged.ok, true);
     assert.strictEqual(h.sends, 0);
+  });
+
+  await test('escaped JSON secrets and encoded query secrets stay out of agent results', () => {
+    const quoted = 'p"ass\\word';
+    const spaced = 's3cret value';
+    const body = capBody(JSON.stringify({ note: quoted, ok: true }), [quoted]);
+    assert.strictEqual(JSON.stringify(body).includes(quoted), false);
+    assert.strictEqual((body.json as { note?: string }).note, '<SECRET>');
+    const url = new URL('http://127.0.0.1/echo');
+    url.searchParams.append('q', spaced);
+    url.searchParams.append('p', quoted);
+    const shaped = shapeAgentResponse({
+      sent: {
+        request: { method: 'GET', url: url.toString(), headers: {} },
+        response: {
+          status: 200, statusText: 'OK', headers: {}, bodyText: '{"ok":true}',
+          isBinary: false, timeMs: 1, sizeBytes: 2
+        },
+        timeline: []
+      },
+      assertions: [],
+      extracts: [],
+      secrets: [quoted, spaced]
+    });
+    assert.strictEqual(JSON.stringify(shaped.url).includes(spaced), false);
+    assert.strictEqual(JSON.stringify(shaped.url).includes('s3cret+value'), false);
+    assert.strictEqual(JSON.stringify(shaped.url).includes(quoted), false);
+    assert.strictEqual(JSON.stringify(shaped.url).includes('p%40ss%22word'), false);
+  });
+
+  await test('review results scrub secret refs and cookie headers', async () => {
+    const password = 'p"ass word';
+    const cookie = 'session=cookie-secret-value';
+    const h = await harness(async (req) => ({
+      request: { method: req.method, url: req.url, headers: {} },
+      response: {
+        status: 200, statusText: 'OK', headers: {},
+        bodyText: JSON.stringify({ note: password, cookie }),
+        isBinary: false, timeMs: 1, sizeBytes: 2
+      },
+      timeline: []
+    }));
+    const col = await h.store.addCollection('Local');
+    const saved = request('Login', 'http://127.0.0.1:9/login', {
+      type: 'basic',
+      basic: { username: 'ada', password: 'secret:sec-pw' }
+    });
+    await h.store.addChild(col.root.id, saved);
+    h.secrets.set('sec-pw', password);
+    const staged = h.bridge.stageDraft({
+      schemaVersion: 'puffin.draftBundle.v1',
+      bundleId: 'review-secrets',
+      targetCollection: { id: col.id },
+      cases: [{
+        caseKey: 'create',
+        name: 'Create',
+        operation: 'update',
+        existingRequestId: saved.id,
+        method: 'GET',
+        url: 'http://127.0.0.1:9/items',
+        headers: [{ key: 'Cookie', value: cookie }],
+        authRef: `request:${saved.id}`
+      }]
+    }) as { ok: boolean; draftId: string };
+    assert.strictEqual(staged.ok, true, JSON.stringify(staged));
+    await h.bridge.acknowledge(staged.draftId);
+    const result = await h.bridge.run(staged.draftId);
+    const shown = JSON.stringify(result);
+    assert.strictEqual(shown.includes(password), false, shown);
+    assert.strictEqual(shown.includes(cookie), false, shown);
+    assert.strictEqual(h.sends, 1);
   });
 
   await test('approved:true is rejected and does not stage', async () => {

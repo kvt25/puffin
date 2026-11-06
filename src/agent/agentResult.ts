@@ -219,16 +219,13 @@ export function capBody(bodyText: string, secrets: string[]): AgentBody {
   const looksJson = (trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'));
   if (looksJson) {
     try {
-      json = maskJsonSecrets(JSON.parse(text));
+      json = scrubJsonSecrets(JSON.parse(text), secrets);
       text = JSON.stringify(json);
     } catch {
       json = undefined;
     }
   }
   text = scrubSecretValues(text, secrets);
-  if (json !== undefined) {
-    try { json = JSON.parse(text); } catch { json = undefined; }
-  }
   let truncated = false;
   if (Buffer.byteLength(text, 'utf8') > AGENT_BODY_CAP) {
     truncated = true;
@@ -240,12 +237,14 @@ export function capBody(bodyText: string, secrets: string[]): AgentBody {
   return body;
 }
 
-function maskJsonSecrets(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(maskJsonSecrets);
+function scrubJsonSecrets(value: unknown, secrets: string[]): unknown {
+  if (typeof value === 'string') return scrubSecretValues(value, secrets);
+  if (Array.isArray(value)) return value.map(item => scrubJsonSecrets(item, secrets));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = SECRET_KEY.test(key) ? SECRET_PLACEHOLDER : maskJsonSecrets(child);
+      const safeKey = scrubSecretValues(key, secrets);
+      out[safeKey] = SECRET_KEY.test(key) ? SECRET_PLACEHOLDER : scrubJsonSecrets(child, secrets);
     }
     return out;
   }

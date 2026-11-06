@@ -944,7 +944,8 @@ export class AgentBridge {
     }
     for (const working of draft.cases) {
       const auth = await this.authForRun(working.authRef);
-      collectAuthSecrets(auth.auth, secrets);
+      const request = materializeCase(working, draft.inputs, draft.bundleId, true, auth.auth).request;
+      secrets.push(...await this.planSecrets(env, vars, vars, request));
     }
     return secrets;
   }

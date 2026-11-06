@@ -211,6 +211,7 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
     headers,
     timeout: opts.timeoutMs,
     maxRedirects: opts.followRedirects ? 10 : 0,
+    beforeRedirect: dropCredentialsOnHostChange,
     validateStatus: () => true,
     maxBodyLength: Infinity,
     responseType: 'arraybuffer',
@@ -231,7 +232,7 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
     const resp: AxiosResponse<ArrayBuffer> = await axios.request(config);
     sub('network', tSend);
     const respHeaders = flattenAxiosHeaders(resp.headers);
-    if (opts.rememberCookies) opts.cookieJar.storeFromResponse(finalUrl, respHeaders);
+    if (opts.rememberCookies) opts.cookieJar.storeFromResponse(landedUrl(resp) || finalUrl, respHeaders);
 
     const buf = Buffer.from(resp.data as ArrayBuffer);
     const ct = (respHeaders['content-type'] || '').toLowerCase();
@@ -276,6 +277,37 @@ export async function sendRequest(req: TLRequest, opts: SendOptions): Promise<Se
     }
   }
   return result;
+}
+
+/** follow-redirects keeps Authorization and Cookie when the next host is a dotted suffix. */
+function dropCredentialsOnHostChange(
+  options: { hostname?: string; href?: string; headers?: Record<string, unknown> },
+  _responseDetails?: unknown,
+  requestDetails?: { url?: string }
+): void {
+  if (!hostChanged(requestDetails?.url, options)) return;
+  const headers = options.headers;
+  if (!headers) return;
+  for (const name of Object.keys(headers)) {
+    if (/^(authorization|proxy-authorization|cookie)$/i.test(name)) delete headers[name];
+  }
+}
+
+function hostChanged(currentUrl: string | undefined, next: { hostname?: string; href?: string }): boolean {
+  let current = '';
+  try { current = new URL(currentUrl || '').hostname; } catch { return true; }
+  let nextHost = (next.hostname || '').replace(/^\[|\]$/g, '');
+  if (!nextHost && next.href) {
+    try { nextHost = new URL(next.href).hostname; } catch { return true; }
+  }
+  if (!current || !nextHost) return true;
+  return current.toLowerCase() !== nextHost.toLowerCase();
+}
+
+function landedUrl(resp: AxiosResponse): string | undefined {
+  const request = resp.request as { res?: { responseUrl?: unknown } } | undefined;
+  const value = request?.res?.responseUrl;
+  return typeof value === 'string' && value ? value : undefined;
 }
 
 function agentFor(proxy: string, tls?: https.AgentOptions): any {

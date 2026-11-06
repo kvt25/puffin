@@ -211,6 +211,11 @@ export async function runSnippetTests(test: TestFn): Promise<void> {
     assert.strictEqual(scrubbed.includes(secret), false);
     assert.ok(scrubbed.includes(SECRET_PLACEHOLDER));
     assert.ok(scrubbed.includes('ok=1'));
+    const spaced = 's3cret value';
+    const encoded = scrubSecretValues(`q=${encodeURIComponent(spaced)}&alt=s3cret+value`, [spaced]);
+    assert.strictEqual(encoded.includes(spaced), false);
+    assert.strictEqual(encoded.includes('s3cret+value'), false);
+    assert.strictEqual(encoded.includes('s3cret%20value'), false);
   });
 
   await test('python and node snippets run against a local server', async () => {
