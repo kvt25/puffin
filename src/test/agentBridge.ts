@@ -92,6 +92,30 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
     assert.strictEqual(JSON.stringify(staged).includes(SECRET), false);
   });
 
+  await test('multipart file paths are rejected in drafts', async () => {
+    const h = await harness();
+    const col = await h.store.addCollection('Local');
+    const fileBundle = sampleBundle(col.id, 'http://127.0.0.1:9/x');
+    (fileBundle.cases as { body: unknown }[])[0].body = {
+      mode: 'multipart',
+      form: [{ key: 'file', value: '@/tmp/secret' }]
+    };
+    const rejected = h.bridge.stageDraft(fileBundle) as { ok: boolean; errors?: { message: string }[] };
+    assert.strictEqual(rejected.ok, false);
+    assert.ok(rejected.errors?.some(error => /file paths are not supported/i.test(error.message)));
+    assert.strictEqual(h.bridge.latestDraftId(), undefined);
+    assert.strictEqual(h.sends, 0);
+
+    const textBundle = sampleBundle(col.id, 'http://127.0.0.1:9/x');
+    (textBundle.cases as { body: unknown }[])[0].body = {
+      mode: 'multipart',
+      form: [{ key: 'note', value: 'hello' }]
+    };
+    const staged = h.bridge.stageDraft(textBundle) as { ok: boolean };
+    assert.strictEqual(staged.ok, true);
+    assert.strictEqual(h.sends, 0);
+  });
+
   await test('approved:true is rejected and does not stage', async () => {
     const h = await harness();
     const col = await h.store.addCollection('Local');
@@ -597,6 +621,41 @@ export async function runAgentBridgeTests(test: TestFn): Promise<void> {
       );
       assert.ok(forced.confirmationMessages);
       assert.strictEqual(h.sends, 0);
+
+      const tokenCol = await h.store.addCollection('OAuth confirm');
+      const externalToken = request('External token', 'http://127.0.0.1/api', {
+        type: 'oauth2',
+        oauth2: {
+          grantType: 'client_credentials',
+          accessTokenUrl: 'https://{{tokenHost}}/token',
+          clientId: 'agent-app',
+          clientSecret: 'secret:sec-client'
+        }
+      });
+      await h.store.addChild(tokenCol.root.id, externalToken);
+      const tokenPrep = await h.bridge.prepareRunRequest(
+        { requestId: externalToken.id, variables: { tokenHost: 'auth.example' } },
+        { autoAllowLocalhost: true }
+      );
+      assert.ok(tokenPrep.confirmationMessages, JSON.stringify(tokenPrep));
+      assert.ok(tokenPrep.confirmationMessages!.message.includes('auth.example'));
+      assert.strictEqual(h.sends, 0);
+
+      const localToken = request('Local token', 'http://127.0.0.1/api', {
+        type: 'oauth2',
+        oauth2: {
+          grantType: 'client_credentials',
+          accessTokenUrl: 'http://127.0.0.1/token',
+          clientId: 'agent-app',
+          clientSecret: 'secret:sec-client'
+        }
+      });
+      await h.store.addChild(tokenCol.root.id, localToken);
+      const quietToken = await h.bridge.prepareRunRequest(
+        { requestId: localToken.id },
+        { autoAllowLocalhost: true }
+      );
+      assert.strictEqual(quietToken.confirmationMessages, undefined);
 
       const result = await h.bridge.runRequest({
         id: saved.id,

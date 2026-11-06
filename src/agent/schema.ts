@@ -255,6 +255,17 @@ function validateBody(raw: unknown, p: string, errors: ValidationIssue[]): void 
     errors.push({ path: `${p}.text`, message: 'body.text must be a string of at most 100000 characters.' });
   }
   if (raw.form !== undefined) validateKvs(raw.form, `${p}.form`, errors);
+  if (raw.mode === 'multipart' && Array.isArray(raw.form)) {
+    raw.form.forEach((row, i) => {
+      if (!isObj(row) || typeof row.value !== 'string') return;
+      if (row.value.trim().startsWith('@')) {
+        errors.push({
+          path: `${p}.form.${i}.value`,
+          message: 'File paths are not supported in draft bundles. Attach files in the Puffin editor.'
+        });
+      }
+    });
+  }
 }
 
 function validateExpected(raw: unknown, p: string, errors: ValidationIssue[]): void {

@@ -15,7 +15,8 @@ import {
   literalAuthSecrets, materializedAuthSecrets, outboundAuthSecrets, shapeAgentResponse
 } from './agentResult';
 import {
-  RunRequestInput, normalizeRunInput, prepareSendable, previewResolvedUrl, resolveRunEnvironment, shouldConfirmRequest
+  RunRequestInput, confirmationTargets, normalizeRunInput, prepareSendable, previewResolvedUrl,
+  resolveRunEnvironment, shouldConfirmTargets
 } from './runRequest';
 import { formatChecks, parseChecks } from '../assertions';
 import {
@@ -132,6 +133,7 @@ interface PlannedSend {
   vars: Map<string, string>;
   col?: TLCollection;
   previewUrl: string;
+  confirmUrls: string[];
 }
 
 export class AgentBridge {
@@ -395,11 +397,11 @@ export class AgentBridge {
     const autoAllow = opts?.autoAllowLocalhost !== false;
     const plan = await this.planRun(normalizeRunInput(raw));
     if ('error' in plan) return { invocationMessage: 'Sending a Puffin request' };
-    const lines = plan.targets.map(target => `${target.request.method} ${scrubSecretValues(target.previewUrl, plan.secrets)}`);
+    const lines = plan.targets.flatMap(target => confirmationLines(target, plan.secrets));
     const invocationMessage = plan.targets.length === 1
       ? `Sending ${plan.targets[0].request.name}`
       : `Sending ${plan.targets.length} Puffin requests`;
-    const needsConfirm = plan.targets.some(target => shouldConfirmRequest(target.previewUrl, autoAllow));
+    const needsConfirm = plan.targets.some(target => shouldConfirmTargets(target.confirmUrls, autoAllow));
     if (!needsConfirm) return { invocationMessage };
     return {
       invocationMessage,
@@ -1151,7 +1153,8 @@ export class AgentBridge {
         request: prepared.request,
         vars: prepared.vars,
         col,
-        previewUrl: previewResolvedUrl(prepared.request.url, prepared.vars)
+        previewUrl: previewResolvedUrl(prepared.request.url, prepared.vars),
+        confirmUrls: confirmationTargets(prepared.request, prepared.vars)
       }]
     };
   }
@@ -1196,7 +1199,8 @@ export class AgentBridge {
         request: prepared.request,
         vars: prepared.vars,
         col,
-        previewUrl: previewResolvedUrl(prepared.request.url, prepared.vars)
+        previewUrl: previewResolvedUrl(prepared.request.url, prepared.vars),
+        confirmUrls: confirmationTargets(prepared.request, prepared.vars)
       });
     }
     if (!targets.length) return { error: 'Draft has no requests.' };
@@ -1226,6 +1230,14 @@ export class AgentBridge {
   private emit(): void {
     for (const listener of this.listeners) listener();
   }
+}
+
+function confirmationLines(target: PlannedSend, secrets: string[]): string[] {
+  const urls = target.confirmUrls.length ? target.confirmUrls : [target.previewUrl];
+  return urls.map((url, index) => {
+    const shown = scrubSecretValues(url, secrets);
+    return index === 0 ? `${target.request.method} ${shown}` : `OAuth ${shown}`;
+  });
 }
 
 function requestCount(col: TLCollection): number {

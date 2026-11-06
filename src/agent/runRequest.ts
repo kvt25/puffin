@@ -3,7 +3,7 @@
 // Localhost, 127.0.0.1, and ::1 can skip the editor confirmation. Every other host confirms.
 
 import { prepareRequest, varsWithInheritance } from '../inherit';
-import { KV, TLCollection, TLEnvironment, TLRequest } from '../models';
+import { AuthConfig, KV, TLCollection, TLEnvironment, TLRequest } from '../models';
 import { VarEngine } from '../vars';
 
 export interface RunRequestInput {
@@ -44,6 +44,34 @@ export function isFreeLocalHost(hostname: string): boolean {
 export function shouldConfirmRequest(url: string, autoAllowLocalhost: boolean): boolean {
   if (autoAllowLocalhost && isFreeLocalUrl(url)) return false;
   return true;
+}
+
+/**
+ * Hosts this send can contact: the request URL, plus OAuth token and refresh
+ * URLs after the same variable substitution the token POST uses.
+ * Confirmation is skipped only when every one of them is free-local.
+ */
+export function confirmationTargets(request: TLRequest, vars: Map<string, string>): string[] {
+  const urls = [previewResolvedUrl(request.url || '', vars)];
+  for (const raw of oauthTokenUrls(request.auth)) {
+    const resolved = previewResolvedUrl(raw, vars);
+    if (!urls.includes(resolved)) urls.push(resolved);
+  }
+  return urls;
+}
+
+export function shouldConfirmTargets(urls: string[], autoAllowLocalhost: boolean): boolean {
+  return urls.some(url => shouldConfirmRequest(url, autoAllowLocalhost));
+}
+
+function oauthTokenUrls(auth: AuthConfig | undefined): string[] {
+  if (!auth || auth.type !== 'oauth2' || !auth.oauth2) return [];
+  const urls: string[] = [];
+  for (const raw of [auth.oauth2.accessTokenUrl, auth.oauth2.refreshTokenUrl]) {
+    const trimmed = (raw || '').trim();
+    if (trimmed) urls.push(trimmed);
+  }
+  return urls;
 }
 
 export function normalizeRunInput(raw: unknown): RunRequestInput {
