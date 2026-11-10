@@ -411,6 +411,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     for (const item of written.secretWrites) await secretSet(item.id, item.value);
     for (const id of written.secretDeletes) await secretDelete(id);
     sidebar.refresh();
+    await envPanels.reloadAll(store.environments);
   }
 
   function absorbScriptVars(target: Map<string, string>, result: { setVars: Record<string, string>; unsetVars?: string[]; setGlobals: Record<string, string> }): void {
@@ -731,7 +732,20 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       },
       onSaveExample: (_id, name, payload) => saveExample(requestId, name, payload),
       onDiffExample: (exampleId, current) => diffExample(requestId, exampleId, current),
-      onPinSnapshot: (_id, payload) => pinSnapshot(requestId, payload)
+      onPinSnapshot: (_id, payload) => pinSnapshot(requestId, payload),
+      onSavePickedVar: async ({ name, value, scope, requestId: id }) => {
+        const foundNow = store.locate(id);
+        const result = await store.savePickedVariable({
+          name,
+          value,
+          scope,
+          collectionId: foundNow?.col.id
+        });
+        for (const item of result.secretWrites) await secretSet(item.id, item.value);
+        if (result.activatedEnvironment) refreshEnvUi();
+        await envPanels.reloadAll(store.environments);
+        if (result.scope === 'environment' && result.envId) await openEnvEditor(result.envId);
+      }
     });
     void panels.broadcastEnv(activeEnvName());
   }

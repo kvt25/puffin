@@ -25,6 +25,7 @@ export interface RequestPanelCallbacks {
     ignore: string[];
     headerNames: string[];
   }): Promise<{ snapshot: ResponseSnapshot; snapshotIgnore: string[]; snapshotHeaders: string[] } | undefined>;
+  onSavePickedVar?(input: { name: string; value: string; scope: 'environment' | 'collection'; requestId: string }): Promise<void>;
 }
 
 interface PanelSet { panel: vscode.WebviewPanel; req: TLRequest; callbacks: RequestPanelCallbacks; ready: boolean; pending: any[]; }
@@ -226,6 +227,17 @@ export class RequestPanelManager {
         }
         case 'copy-text': {
           await vscode.env.clipboard.writeText(String(m.text ?? ''));
+          break;
+        }
+        case 'save-picked-var': {
+          if (!cur.callbacks.onSavePickedVar) break;
+          const scope = m.scope === 'collection' ? 'collection' : 'environment';
+          await cur.callbacks.onSavePickedVar({
+            name: typeof m.name === 'string' ? m.name : '',
+            value: m.value == null ? '' : String(m.value),
+            scope,
+            requestId: cur.req.id
+          });
           break;
         }
       }
@@ -701,18 +713,47 @@ ${RUN_HISTORY_CSS}
   .extract-row .extract-scope { opacity: .6; flex: 0 0 auto; }
   .extract-row .spacer { flex: 1; }
   .extract-row button { padding: 2px 8px; font-size: 11px; }
-  .j-pick { border-radius: 3px; cursor: pointer; }
+  .j-pick { border-radius: 3px; cursor: copy; }
   .j-pick:hover, .j-pick:focus-visible {
     background: color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 24%, transparent);
     outline: 1px solid color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 70%, transparent);
   }
-  .pick-hint {
-    position: absolute; z-index: 30; pointer-events: none; white-space: nowrap;
-    padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 650;
+  button.j-save {
+    display: none;
+    margin-left: 4px;
+    padding: 0 4px;
+    height: 16px;
+    min-width: 18px;
+    line-height: 16px;
+    font-size: 10px;
+    font-weight: 650;
+    border-radius: 4px;
+    vertical-align: baseline;
+    cursor: pointer;
+  }
+  button.j-save::before { content: "{x}"; }
+  .j-pick:hover > button.j-save,
+  .j-pick:focus-within > button.j-save,
+  button.j-save:focus { display: inline-block; }
+  .copy-toast {
+    position: absolute; z-index: 32; pointer-events: none; white-space: nowrap;
+    padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 650;
     background: var(--vscode-button-background, #0e639c);
     color: var(--vscode-button-foreground, #fff);
     box-shadow: 0 4px 12px rgba(0,0,0,.28);
   }
+  .pick-menu {
+    position: absolute; z-index: 33; min-width: 168px; padding: 4px;
+    border-radius: 8px; border: 1px solid var(--tl-border);
+    background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background, #252526));
+    box-shadow: 0 10px 28px rgba(0,0,0,.32);
+  }
+  .pick-menu button {
+    display: block; width: 100%; text-align: left;
+    background: transparent; color: inherit; border-radius: 6px;
+    padding: 6px 8px; font-size: 12px; font-weight: 550;
+  }
+  .pick-menu button:hover { background: var(--tl-fill-2); }
   .extract-prompt {
     position: absolute; z-index: 31; width: 260px; padding: 10px 12px;
     border-radius: 10px; border: 1px solid var(--tl-border);
@@ -1032,7 +1073,11 @@ ${RUN_HISTORY_CSS}
 <div class="splitter" id="splitter" role="separator" aria-orientation="${layout === 'right' ? 'vertical' : 'horizontal'}" title="Drag to resize"></div>
 
 <div class="resp-pane" id="resp-pane">
-  <div id="pick-hint" class="pick-hint hidden" role="tooltip">Save as variable</div>
+  <div id="copy-toast" class="copy-toast hidden" role="status">Copied</div>
+  <div id="pick-menu" class="pick-menu hidden" role="menu" aria-label="Response value">
+    <button type="button" id="pick-menu-save" role="menuitem">Save as variable</button>
+    <button type="button" id="pick-menu-copy" role="menuitem">Copy</button>
+  </div>
   <div id="extract-prompt" class="extract-prompt hidden" role="dialog" aria-label="Save as variable">
     <div class="extract-prompt-title" id="extract-title">Save as variable</div>
     <label>Name<input id="extract-name" type="text" spellcheck="false" autocomplete="off"></label>
@@ -1947,7 +1992,7 @@ ${RUN_HISTORY_CSS}
     });
   });
   $('resp-pane').addEventListener('mousedown', function (e) {
-    if (e.target && e.target.closest && (e.target.closest('.j-pick') || e.target.closest('#extract-prompt') || e.target.closest('.extract-list') || e.target.closest('#pick-hint'))) return;
+    if (e.target && e.target.closest && (e.target.closest('.j-pick') || e.target.closest('#extract-prompt') || e.target.closest('.extract-list') || e.target.closest('#pick-menu') || e.target.closest('#copy-toast'))) return;
     if (e.detail === 3 && e.button === 0) {
       const el = visibleResponseEl();
       const area = $('resp-area');
@@ -1991,7 +2036,7 @@ ${RUN_HISTORY_CSS}
     applyScopedSelectAll();
   });
   function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-  function escAttr(s){ return esc(s).replace(/"/g, '&quot;'); }
+  function escAttr(s){ return esc(s).replace(/"/g, '&quot;').replace(/\\n/g, '&#10;').replace(/\\r/g, '&#13;'); }
   function prettyJson(text){
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return null; }
   }
@@ -2007,17 +2052,18 @@ ${RUN_HISTORY_CSS}
     if (isIdentKey(key)) return path ? path + '.' + key : key;
     return path + '[' + JSON.stringify(String(key)) + ']';
   }
-  function pickWrap(path, key, inner) {
+  function pickWrap(source, path, key, inner, raw) {
     const name = typeof key === 'number' ? '' : String(key || '');
-    return '<span class="j-pick" role="button" tabindex="0" data-source="json" data-path="' + escAttr(path) + '" data-name="' + escAttr(name) + '">' + inner + '</span>';
+    const value = raw == null ? '' : String(raw);
+    return '<span class="j-pick" tabindex="0" data-source="' + source + '" data-path="' + escAttr(path) + '" data-name="' + escAttr(name) + '" data-copy="' + escAttr(value) + '">' + inner + '<button type="button" class="j-save" title="Save as variable" aria-label="Save as variable"></button></span>';
   }
   function printJsonValue(value, path, indent, key) {
     const pad = function (n) { return '  '.repeat(n); };
-    if (value === null) return pickWrap(path, key, '<span class="j-null">null</span>');
+    if (value === null) return pickWrap('json', path, key, '<span class="j-null">null</span>', 'null');
     const kind = typeof value;
-    if (kind === 'string') return pickWrap(path, key, '<span class="j-str">' + highlightVars(esc(JSON.stringify(value))) + '</span>');
-    if (kind === 'number') return pickWrap(path, key, '<span class="j-num">' + esc(String(value)) + '</span>');
-    if (kind === 'boolean') return pickWrap(path, key, '<span class="j-bool">' + (value ? 'true' : 'false') + '</span>');
+    if (kind === 'string') return pickWrap('json', path, key, '<span class="j-str">' + highlightVars(esc(JSON.stringify(value))) + '</span>', value);
+    if (kind === 'number') return pickWrap('json', path, key, '<span class="j-num">' + esc(String(value)) + '</span>', String(value));
+    if (kind === 'boolean') return pickWrap('json', path, key, '<span class="j-bool">' + (value ? 'true' : 'false') + '</span>', value ? 'true' : 'false');
     if (Array.isArray(value)) {
       if (!value.length) return '<span class="j-punct">[]</span>';
       let out = '<span class="j-punct">[</span>\\n';
@@ -2056,7 +2102,8 @@ ${RUN_HISTORY_CSS}
     return Object.entries(headers || {}).map(function (pair) {
       const name = pair[0];
       const value = pair[1];
-      return '<span class="h-name">' + esc(name) + '</span>: <span class="j-pick" role="button" tabindex="0" data-source="header" data-path="' + escAttr(name) + '" data-name="' + escAttr(name) + '">' + esc(String(value)) + '</span>';
+      const text = value == null ? '' : String(value);
+      return '<span class="h-name">' + esc(name) + '</span>: ' + pickWrap('header', name, name, esc(text), text);
     }).join('\\n');
   }
   function scopeLabel(scope) {
@@ -2078,7 +2125,7 @@ ${RUN_HISTORY_CSS}
       if (host.id === 'extract-list-scripts') {
         const empty = document.createElement('div');
         empty.className = 'muted extract-empty';
-        empty.textContent = 'No extracts yet. Click a response value or header to save one.';
+        empty.textContent = 'No extracts yet. Hover a response value and use {x}, or right-click it.';
         host.appendChild(empty);
       }
       return;
@@ -2149,29 +2196,59 @@ ${RUN_HISTORY_CSS}
     if ($('saveBtn')) $('saveBtn').disabled = true;
     if ($('dirty-hint')) $('dirty-hint').textContent = '';
   }
-  function hidePickHint() {
-    const hint = $('pick-hint');
-    if (hint) hint.classList.add('hidden');
+  function pickedRaw(pick) {
+    if (!pick || !pick.dataset) return '';
+    if (pick.dataset.copy != null) return pick.dataset.copy;
+    return pick.textContent || '';
   }
-  function showPickHint(el) {
-    const hint = $('pick-hint');
+  let copiedTimer = 0;
+  function showCopied(el) {
+    const toast = $('copy-toast');
     const pane = $('resp-pane');
-    if (!hint || !pane || !el) return;
+    if (!toast || !pane || !el) return;
     const paneBox = pane.getBoundingClientRect();
     const box = el.getBoundingClientRect();
-    hint.classList.remove('hidden');
-    const hintW = hint.offsetWidth;
-    const hintH = hint.offsetHeight;
-    let left = box.right - paneBox.left + 6;
-    let top = box.top - paneBox.top + (box.height - hintH) / 2;
-    if (left + hintW > paneBox.width - 8) {
-      left = Math.max(8, box.left - paneBox.left);
-      top = box.top - paneBox.top - hintH - 4;
-    }
+    toast.classList.remove('hidden');
+    const toastW = toast.offsetWidth;
+    const toastH = toast.offsetHeight;
+    let left = box.left - paneBox.left;
+    let top = box.top - paneBox.top - toastH - 4;
     if (top < 4) top = box.bottom - paneBox.top + 4;
-    hint.style.top = Math.max(4, top) + 'px';
-    hint.style.left = Math.max(4, left) + 'px';
+    if (left + toastW > paneBox.width - 8) left = Math.max(4, paneBox.width - toastW - 8);
+    toast.style.top = Math.max(4, top) + 'px';
+    toast.style.left = Math.max(4, left) + 'px';
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(function () { toast.classList.add('hidden'); }, 1200);
   }
+  function copyPick(pick) {
+    if (!pick) return;
+    hidePickMenu();
+    const text = pickedRaw(pick);
+    void copyText(text).then(function () { showCopied(pick); });
+  }
+  function hidePickMenu() {
+    const menu = $('pick-menu');
+    if (menu) menu.classList.add('hidden');
+  }
+  function showPickMenu(e, pick) {
+    const menu = $('pick-menu');
+    const pane = $('resp-pane');
+    if (!menu || !pane || !pick) return;
+    pickMenuAnchor = pick;
+    menu.classList.remove('hidden');
+    const paneBox = pane.getBoundingClientRect();
+    const width = menu.offsetWidth || 168;
+    const height = menu.offsetHeight || 64;
+    let left = (e.clientX || 0) - paneBox.left;
+    let top = (e.clientY || 0) - paneBox.top;
+    if (left + width > paneBox.width - 8) left = Math.max(8, paneBox.width - width - 8);
+    if (top + height > paneBox.height - 8) top = Math.max(8, paneBox.height - height - 8);
+    menu.style.left = Math.max(4, left) + 'px';
+    menu.style.top = Math.max(4, top) + 'px';
+    const first = $('pick-menu-save');
+    if (first && first.focus) first.focus();
+  }
+  let pickMenuAnchor = null;
   function closeExtractPrompt() {
     extractDraft = null;
     const prompt = $('extract-prompt');
@@ -2183,7 +2260,9 @@ ${RUN_HISTORY_CSS}
       source: draft.source || 'json',
       path: draft.path || '',
       name: draft.name || suggestVarName(draft.name),
-      scope: draft.scope || 'environment'
+      scope: draft.scope || 'environment',
+      fromPick: !!draft.fromPick,
+      value: draft.fromPick ? String(draft.value == null ? '' : draft.value) : ''
     };
     $('extract-title').textContent = draft.id ? 'Edit extract' : 'Save as variable';
     $('extract-name').value = draft.id ? draft.name : suggestVarName(draft.name);
@@ -2193,7 +2272,7 @@ ${RUN_HISTORY_CSS}
     const prompt = $('extract-prompt');
     const pane = $('resp-pane');
     prompt.classList.remove('hidden');
-    hidePickHint();
+    hidePickMenu();
     const paneBox = pane.getBoundingClientRect();
     const box = anchor.getBoundingClientRect();
     const width = prompt.offsetWidth || 260;
@@ -2206,6 +2285,17 @@ ${RUN_HISTORY_CSS}
     prompt.style.left = Math.max(8, left) + 'px';
     $('extract-name').focus();
     $('extract-name').select();
+  }
+  function openFromPick(pick) {
+    if (!pick) return;
+    hidePickMenu();
+    openExtractPrompt(pick, {
+      source: pick.dataset.source,
+      path: pick.dataset.path,
+      name: pick.dataset.name,
+      value: pickedRaw(pick),
+      fromPick: true
+    });
   }
   function saveExtractPrompt() {
     if (!extractDraft) return;
@@ -2220,6 +2310,9 @@ ${RUN_HISTORY_CSS}
       $('extract-name').focus();
       return;
     }
+    const picked = extractDraft.fromPick
+      ? { name: name, scope: scope, value: String(extractDraft.value == null ? '' : extractDraft.value) }
+      : null;
     if (extractDraft.id) {
       const row = extractRows.find(function (item) { return item.id === extractDraft.id; });
       if (row) {
@@ -2240,6 +2333,7 @@ ${RUN_HISTORY_CSS}
     }
     closeExtractPrompt();
     commitExtracts();
+    if (picked) vscode.postMessage({ type: 'save-picked-var', name: picked.name, scope: picked.scope, value: picked.value });
   }
   $('extract-ok').addEventListener('click', saveExtractPrompt);
   $('extract-cancel').addEventListener('click', closeExtractPrompt);
@@ -2253,43 +2347,76 @@ ${RUN_HISTORY_CSS}
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
+    const menu = $('pick-menu');
+    if (menu && !menu.classList.contains('hidden')) {
+      e.preventDefault();
+      hidePickMenu();
+      return;
+    }
     const prompt = $('extract-prompt');
     if (!prompt || prompt.classList.contains('hidden')) return;
     e.preventDefault();
     closeExtractPrompt();
   }, true);
+  function pickingSelection(pick) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return false;
+    return selectionContainedIn(pick);
+  }
   $('resp-area').addEventListener('click', function (e) {
+    const saveBtn = e.target && e.target.closest && e.target.closest('.j-save');
+    if (saveBtn) {
+      e.preventDefault();
+      const pick = saveBtn.closest('.j-pick');
+      if (pick) openFromPick(pick);
+      return;
+    }
     const pick = e.target && e.target.closest && e.target.closest('.j-pick');
     if (!pick) return;
+    if (pickingSelection(pick)) return;
     e.preventDefault();
-    openExtractPrompt(pick, { source: pick.dataset.source, path: pick.dataset.path, name: pick.dataset.name });
+    copyPick(pick);
   });
   $('resp-area').addEventListener('keydown', function (e) {
+    if (e.target && e.target.closest && e.target.closest('.j-save')) return;
     const pick = e.target && e.target.closest && e.target.closest('.j-pick');
     if (!pick) return;
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      const box = pick.getBoundingClientRect();
+      showPickMenu({ clientX: box.left, clientY: box.bottom }, pick);
+      return;
+    }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
-    openExtractPrompt(pick, { source: pick.dataset.source, path: pick.dataset.path, name: pick.dataset.name });
+    copyPick(pick);
   });
-  $('resp-area').addEventListener('mouseover', function (e) {
-    const pick = e.target && e.target.closest && e.target.closest('.j-pick');
-    if (pick) showPickHint(pick);
-  });
-  $('resp-area').addEventListener('mouseout', function (e) {
+  $('resp-area').addEventListener('contextmenu', function (e) {
     const pick = e.target && e.target.closest && e.target.closest('.j-pick');
     if (!pick) return;
-    const next = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.j-pick');
-    if (next) return;
-    hidePickHint();
+    e.preventDefault();
+    showPickMenu(e, pick);
   });
-  $('resp-area').addEventListener('focusin', function (e) {
-    const pick = e.target && e.target.closest && e.target.closest('.j-pick');
-    if (pick) showPickHint(pick);
+  $('pick-menu-save').addEventListener('click', function (e) {
+    e.preventDefault();
+    const pick = pickMenuAnchor;
+    hidePickMenu();
+    if (pick) openFromPick(pick);
+  });
+  $('pick-menu-copy').addEventListener('click', function (e) {
+    e.preventDefault();
+    const pick = pickMenuAnchor;
+    hidePickMenu();
+    if (pick) copyPick(pick);
   });
   document.addEventListener('mousedown', function (e) {
+    const menu = $('pick-menu');
+    if (menu && !menu.classList.contains('hidden')) {
+      if (!(e.target && e.target.closest && e.target.closest('#pick-menu'))) hidePickMenu();
+    }
     const prompt = $('extract-prompt');
     if (!prompt || prompt.classList.contains('hidden')) return;
-    if (e.target && e.target.closest && (e.target.closest('#extract-prompt') || e.target.closest('.j-pick'))) return;
+    if (e.target && e.target.closest && (e.target.closest('#extract-prompt') || e.target.closest('.j-save') || e.target.closest('#pick-menu'))) return;
     closeExtractPrompt();
   });
   function highlightVars(html) {
@@ -2604,7 +2731,7 @@ ${RUN_HISTORY_CSS}
     for (const id of responseViewIds) $(id).classList.add('hidden');
     const viewId = {pretty:'rv-body', raw:'rv-raw', headers:'rv-headers', timeline:'rv-timeline', request:'rv-request', diff:'rv-diff'}[b.dataset.rv];
     if (viewId && $(viewId)) $(viewId).classList.remove('hidden');
-    hidePickHint();
+    hidePickMenu();
     refreshResponseFind({ resetIndex: true, scroll: true });
   }));
 
