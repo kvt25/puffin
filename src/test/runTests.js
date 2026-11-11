@@ -967,6 +967,8 @@ async function main() {
   await require('./snapshot')(test);
   await require('./snapshotCli')(test);
   await require('./extracts')(test);
+  await require('./pickedVar')(test);
+  await require('./responsePick')(test);
   await require('./runHistory')(test);
   await require('./dataRows')(test);
 

@@ -96,7 +96,7 @@ Client secrets, passwords, bearer tokens, refresh tokens, and AWS secret keys ar
 - `pm.test('name', () => { ... })` + chai-style `pm.expect(...)`: `.to.have.status(200)`, `.to.eql`, `.to.have.property`, `.not`, etc.
 - Variables set in pre-request scripts flow into the request and are saved on the active or linked environment. `pm.environment.unset` removes the key. Secret-looking keys and existing secret keys are written to Secret Storage
 - No-code **assertions** (expected status, JSON Pointer `exists` / `type` / `equals`) live next to test scripts and run on send, in the runner, and in `puffin run`
-- No-code **extracts**: in Pretty JSON or response headers, click a value and choose Save as variable. Name it and pick Active environment or Collection. The JSON path or header name is stored on the request and refreshed there on every send, folder run, and `puffin run`
+- No-code **extracts**: in Pretty JSON or response headers, click a value to copy it. A short "Copied" toast confirms it. Hover the value and use **{x}**, or right-click and choose Save as variable, to name it and pick Active environment or Collection. That writes the current value immediately. Active environment shows up in that environment's Variables editor (Puffin opens it). If none is active, Puffin activates the first environment, or creates one named Environment. A secret-looking name such as `token` is stored in Secret Storage and shows as a secret row. Collection writes the collection's variables. The JSON path or header name stays on the request and is refreshed on every send, folder run, and `puffin run`
 - Test assertions show per-request pass/fail
 - Pro: **✨ Gen tests** button generates assertions from the last response with your AI key
 

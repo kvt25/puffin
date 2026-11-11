@@ -27,6 +27,37 @@ export function variableKeys(env: TLEnvironment): string[] {
   return keys;
 }
 
+/** Rows the environment Variables editor renders. Secret values stay out of the webview until Reveal. */
+export interface VariablePanelRow {
+  key: string;
+  value: string;
+  enabled: boolean;
+  isSecret: boolean;
+  refId: string;
+}
+
+export function variablePanelRows(env: TLEnvironment): VariablePanelRow[] {
+  return [
+    ...(env.variables || []).filter(v => v.key && !v.isSecret).map(v => ({
+      key: v.key,
+      value: v.value ?? '',
+      enabled: v.enabled !== false,
+      isSecret: false,
+      refId: ''
+    })),
+    ...(env.secretVariables || []).filter(s => s.key).map(s => {
+      const variable = (env.variables || []).find(v => v.key === s.key);
+      return {
+        key: s.key,
+        value: '',
+        enabled: variable ? variable.enabled !== false : true,
+        isSecret: true,
+        refId: s.id
+      };
+    })
+  ];
+}
+
 function hasKey(env: TLEnvironment, key: string): boolean {
   if ((env.variables || []).some(v => v.key === key)) return true;
   return (env.secretVariables || []).some(s => s.key === key);

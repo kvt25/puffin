@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { AuthConfig, TLEnvironment, SecretEntry, genId } from './models';
-import { EnvironmentVariableDraft, variableKeys } from './envVars';
+import { EnvironmentVariableDraft, variableKeys, variablePanelRows } from './envVars';
 import { UI_CSS } from './uiTheme';
 
 export interface EnvPanelCallbacks {
@@ -98,6 +98,16 @@ export class EnvironmentPanelManager {
       }
     }, null, this.ctx.subscriptions);
   }
+
+  /** Push store changes into any open Variables editor. A save already in flight is left alone. */
+  async reloadAll(environments: TLEnvironment[]): Promise<void> {
+    for (const env of environments) {
+      const set = this.panels.get(env.id);
+      if (!set || set.saving) continue;
+      set.env = env;
+      await postEnv(set);
+    }
+  }
 }
 
 function findSecret(env: TLEnvironment, key: string, originalKey: string): SecretEntry | undefined {
@@ -113,20 +123,14 @@ async function postEnv(set: EnvSet): Promise<void> {
     env: {
       name: e.name,
       auth: e.auth || { type: 'none' },
-      rows: [
-        ...(e.variables || []).filter(v => !v.isSecret).map(v => ({
-          key: v.key, value: v.value, enabled: v.enabled !== false, isSecret: false, refId: ''
-        })),
-        ...(e.secretVariables || []).map(s => {
-          const variable = (e.variables || []).find(v => v.key === s.key);
-          return {
-            key: s.key, value: '', enabled: variable ? variable.enabled !== false : true,
-            isSecret: true, refId: s.id
-          };
-        })
-      ]
+      rows: variablePanelRows(e)
     }
   });
+}
+
+/** Full Variables editor document, for a preview outside a VS Code window. */
+export function environmentPanelHtml(): string {
+  return html();
 }
 
 function esc(s: string): string { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }

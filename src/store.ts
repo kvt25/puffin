@@ -11,6 +11,7 @@ import {
   EnvironmentVariableDraft, ScriptWriteResult, alignEnvironmentVariableKeys,
   applyEnvironmentVariableDrafts, applyScriptEnvironmentWrites, propagateReplacedVariableKeys
 } from './envVars';
+import { PickedVarSaveResult, isPickedVarName, resolvePickedEnvironment } from './pickedVar';
 import { AuthSecretVault, liftPersistedAuthSecrets } from './authSecrets';
 export type StoreChangeListener = () => void;
 
@@ -399,6 +400,58 @@ export class Store {
       || Object.keys(setVars || {}).length || (unsetVars || []).length;
     if (changed) await this.persist({ kind: 'environment' });
     return result;
+  }
+
+  /**
+   * Save the value chosen in the response viewer.
+   * Environment scope writes the active environment (creating and activating
+   * one when none is active). Collection scope writes that collection only.
+   * Secret-looking names follow the same Secret Storage path as script writes.
+   */
+  async savePickedVariable(input: {
+    name: string;
+    value: string;
+    scope: 'environment' | 'collection';
+    collectionId?: string;
+  }): Promise<PickedVarSaveResult> {
+    const scope = input.scope === 'collection' ? 'collection' : 'environment';
+    const empty: PickedVarSaveResult = {
+      scope,
+      createdEnvironment: false,
+      activatedEnvironment: false,
+      secretWrites: []
+    };
+    const name = (input.name || '').trim();
+    if (!isPickedVarName(name)) return empty;
+    const value = String(input.value ?? '');
+    if (scope === 'collection') {
+      const col = input.collectionId ? this.findCollection(input.collectionId) : undefined;
+      if (!col) return empty;
+      await this.applyCollectionVarWrites(col.id, { [name]: value });
+      return { ...empty, collectionId: col.id };
+    }
+    const choice = resolvePickedEnvironment(this.environments, this.activeEnvironmentId);
+    let envId = choice.envId;
+    let created = false;
+    if (choice.createName) {
+      const env = await this.addEnvironment(choice.createName);
+      envId = env.id;
+      created = true;
+    }
+    if (!envId) return empty;
+    let activated = false;
+    if (choice.activate) {
+      await this.saveActiveEnvironment(envId);
+      activated = true;
+    }
+    const written = await this.applyScriptWrites(envId, { [name]: value }, []);
+    return {
+      scope: 'environment',
+      envId,
+      createdEnvironment: created,
+      activatedEnvironment: activated,
+      secretWrites: written.secretWrites
+    };
   }
 
   /** Collection id edits the collection. Any other id edits that folder. */
