@@ -855,7 +855,7 @@
     "http-proxy-agent": "^7.0.1",
     "https-proxy-agent": "^7.0.1",
     "socks-proxy-agent": "^8.0.3",
-    "ws": "^8.21.3",
+    "ws": "^8.23.0",
     "yaml": "^2.9.0"
   },
   "resolutions": {
