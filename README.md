@@ -222,16 +222,20 @@ The worker is deployed on its own. It is not included in the extension package.
 
 ## Development
 
+End-to-end verification is [`verify.md`](verify.md): frozen yarn install, typecheck, unit tests, VSIX package, a real VS Code Extension Host request against localhost (including agent LM tools), and a live `puffin send`. Every PR runs that file and pastes the transcript into the PR description.
+
 ```bash
-yarn install
-yarn compile          # type-check + emit out/
+yarn install --frozen-lockfile
+yarn typecheck        # tsc --noEmit
 yarn test             # functional tests, including live HTTP/WS/SSE smoke tests
+yarn test:vscode      # Extension Host: live localhost request + puffin_* LM tools
 yarn watch
 yarn package          # produces puffin-1.0.0.vsix
 code --install-extension puffin-1.0.0.vsix --force
+yarn verify           # full verify.md sequence
 ```
 
-`yarn reinstall` compiles, packages, and force-installs the VSIX into a local VS Code. Editing `src/` does nothing in a normal window until that install; Reload Window is not enough.
+`yarn reinstall` compiles, packages, and force-installs the VSIX into a local VS Code. Editing `src/` does nothing in a normal window until that install; Reload Window is not enough. On a headless machine without the `code` CLI, use `yarn test:vscode` as described in `verify.md`.
 
 ## Notes
 

@@ -830,12 +830,15 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -w -p ./",
+    "typecheck": "tsc -p ./ --noEmit",
     "test": "yarn compile && node src/test/runTests.js && yarn check:agents",
+    "test:vscode": "yarn compile && node out/test/vscode/runTest.js",
     "package": "vsce package",
     "reinstall": "bash scripts/reinstall-vscode.sh",
     "cli": "yarn compile && node out/cli.js",
     "check:agents": "node scripts/check-agent-invariants.js",
-    "prove:agents": "bash scripts/prove-agent-invariants.sh"
+    "prove:agents": "bash scripts/prove-agent-invariants.sh",
+    "verify": "bash scripts/verify.sh"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.6",

@@ -5,6 +5,10 @@ out/
 .vscode-test/
 .cursor/hook-logs/
 package-lock.json
+npm-shrinkwrap.json
+pnpm-lock.yaml
+bun.lock
+bun.lockb
 !scripts/fixtures/**/package-lock.json
 .env
 .env.*
