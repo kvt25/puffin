@@ -3,15 +3,43 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: yarn
-      - run: yarn install --frozen-lockfile
-      - run: yarn test
-      - run: yarn prove:agents
+      - name: Install
+        run: yarn install --frozen-lockfile
+      - name: Typecheck
+        run: yarn typecheck
+      - name: Unit tests
+        run: yarn test
+      - name: Package VSIX
+        run: yarn vsce package --out puffin-ci.vsix --allow-missing-repository --no-rewrite-relative-links
+      - name: Install xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Extension Host live request
+        run: xvfb-run -a yarn test:vscode
+      - name: CLI live send
+        run: node scripts/verify-cli-send.js
+      - name: Prove agent invariants
+        run: yarn prove:agents
+      - name: Feature PR updates README
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE: origin/${{ github.base_ref }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: node scripts/check-pr-readme.js
+      - name: PR body has Verify proof
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: node scripts/check-pr-proof.js

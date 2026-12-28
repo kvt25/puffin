@@ -28,7 +28,7 @@ function main() {
   }
   for (const c of selected) c.run(fail, pass);
   if (failures.length) {
-    console.error(`\n${failures.length} agent-invariant failure(s). Fix the named file/pattern, or see AGENTS.md rule table.`);
+    console.error(`\n${failures.length} agent-invariant failure(s). Fix the named file/pattern.`);
     process.exit(1);
   }
   console.log('\nagent invariants: ok');

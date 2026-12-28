@@ -14,6 +14,8 @@ yarn.lock
 package-lock.json
 **/*.log
 .github/**
+verify.md
+AGENTS.md
 media/icon-1024.png
 media/screenshots/**
 **/*.ts

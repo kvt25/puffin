@@ -25,6 +25,8 @@ run_fail curl scripts/fixtures/agent-mistakes/curl-above-tabs \
   "cURL above tab row (ffea627, fixed in c9ae173)"
 run_fail lockfile scripts/fixtures/agent-mistakes/npm-lockfile \
   "package-lock.json with yarn (removed in PR #5/#6)"
+run_fail lockfile scripts/fixtures/agent-mistakes/yarn-lockfile-v2 \
+  "yarn.lock is not classic lockfile v1"
 run_fail escapes scripts/fixtures/agent-mistakes/webview-nested-escapes \
   "nested template newline escapes in webview JS (c27436f^)"
 run_fail reinstall scripts/fixtures/agent-mistakes/missing-reinstall \

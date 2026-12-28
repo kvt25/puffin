@@ -22,5 +22,22 @@ module.exports = {
     } else {
       pass('AGENTS.md points at agent-workflow.mdc');
     }
+    if (!exists('verify.md')) {
+      fail('verify.md missing — every PR runs it and pastes proof');
+    } else {
+      pass('verify.md present');
+    }
+    if (!read('AGENTS.md').includes('verify.md')) {
+      fail('AGENTS.md must point at verify.md');
+    } else {
+      pass('AGENTS.md points at verify.md');
+    }
+    if (!exists('.cursor/skills/verify/SKILL.md')) {
+      fail('.cursor/skills/verify/SKILL.md missing');
+    } else if (!read('.cursor/skills/verify/SKILL.md').includes('verify.md')) {
+      fail('.cursor/skills/verify/SKILL.md must point at verify.md');
+    } else {
+      pass('verify skill points at verify.md');
+    }
   }
 };
