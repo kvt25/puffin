@@ -5,10 +5,10 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { writeArtifact } = require('./artifacts');
 
 module.exports = async function runSnapshotCliTests(test) {
   console.log('\n== snapshot CLI ==');
-  fs.mkdirSync('/opt/cursor/artifacts', { recursive: true });
 
   const state = { name: 'ada', status: 200 };
   const server = http.createServer((req, res) => {
@@ -71,7 +71,7 @@ module.exports = async function runSnapshotCliTests(test) {
       assert.ok(xml.includes('<failure'), xml);
       assert.ok(xml.includes('$.name'), xml);
       assert.ok(xml.includes('Get user'), xml);
-      fs.writeFileSync(path.join('/opt/cursor/artifacts', 'cli-snapshot-drift.txt'), `$ puffin run --snapshot\n\n${result.stdout}\n${result.stderr}`);
+      writeArtifact('cli-snapshot-drift.txt', `$ puffin run --snapshot\n\n${result.stdout}\n${result.stderr}`);
     });
 
     await test('puffin run --update-snapshots re-pins and a later --snapshot is clean', async () => {
@@ -93,7 +93,7 @@ module.exports = async function runSnapshotCliTests(test) {
       ]);
       assert.strictEqual(again.code, 0, again.stderr + again.stdout);
       assert.match(again.stdout, /Snapshots: 1 matched, 0 drifted/);
-      fs.writeFileSync(path.join('/opt/cursor/artifacts', 'cli-snapshot-clean.txt'), `$ puffin run --update-snapshots\n\n${updated.stdout}\n${updated.stderr}\n$ puffin run --snapshot\n\n${again.stdout}\n${again.stderr}`);
+      writeArtifact('cli-snapshot-clean.txt', `$ puffin run --update-snapshots\n\n${updated.stdout}\n${updated.stderr}\n$ puffin run --snapshot\n\n${again.stdout}\n${again.stderr}`);
     });
 
     await test('puffin run --snapshot exits 1 when nothing is pinned', async () => {

@@ -1029,6 +1029,82 @@ async function main() {
     assert.strictEqual(doc.item[0].request.body.formdata[1].type, 'text');
   });
 
+  console.log('\n== PR checks and portable test paths ==');
+  await test('Dependabot exemption uses PR author dependabot[bot] even when actor is kvt25', () => {
+    const { isDependabotExempt, prAuthor } = require('../../scripts/pr-dependabot');
+    const env = { PR_AUTHOR: 'dependabot[bot]', GITHUB_ACTOR: 'kvt25' };
+    assert.strictEqual(prAuthor(env), 'dependabot[bot]');
+    assert.strictEqual(isDependabotExempt(env), true);
+    assert.strictEqual(isDependabotExempt({ PR_AUTHOR: 'kvt25', GITHUB_ACTOR: 'kvt25' }), false);
+    assert.strictEqual(isDependabotExempt({ GITHUB_ACTOR: 'dependabot[bot]' }), true);
+  });
+  await test('Dependabot exemption reads pull_request.user.login from GITHUB_EVENT_PATH', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { isDependabotExempt } = require('../../scripts/pr-dependabot');
+    const eventFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'puffin-event-')), 'event.json');
+    fs.writeFileSync(eventFile, JSON.stringify({ pull_request: { user: { login: 'dependabot[bot]' } } }));
+    assert.strictEqual(isDependabotExempt({ GITHUB_EVENT_PATH: eventFile, GITHUB_ACTOR: 'kvt25' }), true);
+    fs.writeFileSync(eventFile, JSON.stringify({ pull_request: { user: { login: 'kvt25' } } }));
+    assert.strictEqual(isDependabotExempt({ GITHUB_EVENT_PATH: eventFile, GITHUB_ACTOR: 'dependabot[bot]' }), false);
+  });
+  await test('check-pr-proof skips Dependabot author with actor kvt25 and still requires Verify for a human', () => {
+    const { spawnSync } = require('child_process');
+    const path = require('path');
+    const script = path.join(__dirname, '../../scripts/check-pr-proof.js');
+    const exempt = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: { ...process.env, PR_AUTHOR: 'dependabot[bot]', GITHUB_ACTOR: 'kvt25' }
+    });
+    assert.strictEqual(exempt.status, 0, exempt.stderr + exempt.stdout);
+    assert.match(exempt.stdout, /skip dependabot/);
+    const human = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: { ...process.env, PR_AUTHOR: 'kvt25', GITHUB_ACTOR: 'kvt25', PR_BODY: 'no proof here' }
+    });
+    assert.notStrictEqual(human.status, 0);
+    assert.match(human.stderr, /Verify or ## Proof/);
+  });
+  await test('artifact dir uses PUFFIN_ARTIFACTS_DIR, then writable cloud dir, else tmp', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { resolveArtifactsDir } = require('./artifacts');
+    const envDir = fs.mkdtempSync(path.join(os.tmpdir(), 'puffin-art-env-'));
+    assert.strictEqual(resolveArtifactsDir({ envDir, cloudDir: '/opt/cursor/artifacts' }), envDir);
+
+    const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), 'puffin-art-cloud-'));
+    assert.strictEqual(resolveArtifactsDir({ envDir: '', cloudDir }), cloudDir);
+
+    const blocked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'puffin-art-block-')), 'not-a-dir');
+    fs.writeFileSync(blocked, 'nope');
+    const fallback = resolveArtifactsDir({ envDir: '', cloudDir: blocked });
+    assert.strictEqual(fallback, path.join(os.tmpdir(), 'puffin-artifacts'));
+    assert.ok(fs.statSync(fallback).isDirectory());
+  });
+  await test('darwin VS Code executable prefers Code when Electron is missing', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { resolveVscodeExecutablePath } = require('../../out/test/vscode/resolveExecutable');
+    const linuxPath = '/tmp/.vscode-test/vscode-linux-x64-1.151.1/code';
+    assert.strictEqual(resolveVscodeExecutablePath(linuxPath, 'linux'), linuxPath);
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'puffin-darwin-app-'));
+    const macosDir = path.join(root, 'Visual Studio Code.app', 'Contents', 'MacOS');
+    fs.mkdirSync(macosDir, { recursive: true });
+    const electronPath = path.join(macosDir, 'Electron');
+    const codePath = path.join(macosDir, 'Code');
+    fs.writeFileSync(codePath, '');
+    fs.writeFileSync(path.join(root, 'Visual Studio Code.app', 'Contents', 'Info.plist'),
+      '<?xml version="1.0"?><plist><dict><key>CFBundleExecutable</key><string>Code</string></dict></plist>');
+    assert.strictEqual(resolveVscodeExecutablePath(electronPath, 'darwin'), codePath);
+
+    fs.writeFileSync(electronPath, '');
+    assert.strictEqual(resolveVscodeExecutablePath(electronPath, 'darwin'), electronPath);
+  });
+
   console.log('\n== response find ==');
   await require('./responseFind')(test);
 

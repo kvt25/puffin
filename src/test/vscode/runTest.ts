@@ -5,7 +5,8 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
-import { runTests } from '@vscode/test-electron';
+import { downloadAndUnzipVSCode, runTests } from '@vscode/test-electron';
+import { resolveVscodeExecutablePath } from './resolveExecutable';
 
 const REQUEST_ID = 'req-verify-get-user';
 const COLLECTION_ID = 'col-verify';
@@ -92,7 +93,10 @@ async function main(): Promise<void> {
   await fs.promises.mkdir(extensionsDir, { recursive: true });
 
   try {
+    const downloaded = await downloadAndUnzipVSCode({ extensionDevelopmentPath });
+    const vscodeExecutablePath = resolveVscodeExecutablePath(downloaded);
     await runTests({
+      vscodeExecutablePath,
       extensionDevelopmentPath,
       extensionTestsPath,
       launchArgs: [

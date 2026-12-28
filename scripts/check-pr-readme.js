@@ -2,12 +2,12 @@
 'use strict';
 
 // Feature PRs must touch README.md. Docs-only / rules-only diffs are exempt.
-// Dependabot lockfile bumps are exempt.
+// Dependabot lockfile bumps are exempt, keyed off the PR author.
 
 const { execFileSync } = require('child_process');
+const { isDependabotExempt } = require('./pr-dependabot');
 
-const actor = process.env.GITHUB_ACTOR || process.env.PR_ACTOR || '';
-if (actor === 'dependabot[bot]') {
+if (isDependabotExempt()) {
   console.log('pr-readme: skip dependabot');
   process.exit(0);
 }

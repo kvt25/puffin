@@ -237,6 +237,8 @@ yarn verify           # full verify.md sequence
 
 `yarn reinstall` compiles, packages, and force-installs the VSIX into a local VS Code. Editing `src/` does nothing in a normal window until that install; Reload Window is not enough. On a headless machine without the `code` CLI, use `yarn test:vscode` as described in `verify.md`.
 
+CI skips the README and Verify-proof checks when the pull request author is `dependabot[bot]`, including after a human updates that branch. Functional tests write optional transcripts to `PUFFIN_ARTIFACTS_DIR` when it is set, otherwise to `/opt/cursor/artifacts` when that directory exists and is writable, otherwise to `$TMPDIR/puffin-artifacts`. `yarn test:vscode` downloads VS Code through `@vscode/test-electron` and, on macOS, launches the app-bundle executable (`Code` on current builds).
+
 ## Notes
 
 - NTLM requires MD4; on Node ≥ 17 the legacy OpenSSL provider must be available (`NODE_OPTIONS=--openssl-legacy-provider`) if your build doesn't expose it.
