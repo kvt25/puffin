@@ -5,6 +5,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { writeArtifact } = require('./artifacts');
 
 module.exports = async function runExtractTests(test) {
   console.log('\n== response extracts ==');
@@ -237,10 +238,7 @@ module.exports = async function runExtractTests(test) {
         result.stdout.trim(),
         result.stderr.trim()
       ].filter(Boolean).join('\n');
-      try {
-        fs.mkdirSync('/opt/cursor/artifacts', { recursive: true });
-        fs.writeFileSync('/opt/cursor/artifacts/cli-chain.txt', transcript + '\n');
-      } catch { /* artifact dir is optional outside the cloud VM */ }
+      writeArtifact('cli-chain.txt', transcript + '\n');
       assert.strictEqual(result.code, 0, result.stderr + result.stdout);
       assert.match(result.stdout, /Items: 4/);
       assert.match(result.stdout, /Failed: 0/);

@@ -5,6 +5,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { writeArtifact } = require('./artifacts');
 
 module.exports = async function runDataRowTests(test) {
   console.log('\n== data-driven runs ==');
@@ -313,13 +314,6 @@ module.exports = async function runDataRowTests(test) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 };
-
-function writeArtifact(name, text) {
-  try {
-    fs.mkdirSync('/opt/cursor/artifacts', { recursive: true });
-    fs.writeFileSync(path.join('/opt/cursor/artifacts', name), text);
-  } catch { /* artifact dir is optional outside the cloud VM */ }
-}
 
 function stamp() {
   return { createdAt: 1, updatedAt: 1 };

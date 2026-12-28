@@ -2,10 +2,11 @@
 'use strict';
 
 // PR-only: the description must include a Verify/Proof section with a transcript or screenshot.
-// Dependabot cannot run verify.md; skip that author.
+// Dependabot cannot run verify.md; skip that author, keyed off the PR author.
 
-const actor = process.env.GITHUB_ACTOR || process.env.PR_ACTOR || '';
-if (actor === 'dependabot[bot]') {
+const { isDependabotExempt } = require('./pr-dependabot');
+
+if (isDependabotExempt()) {
   console.log('pr-proof: skip dependabot');
   process.exit(0);
 }
