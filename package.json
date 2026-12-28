@@ -853,7 +853,7 @@
   "dependencies": {
     "@grpc/grpc-js": "^1.14.6",
     "@grpc/proto-loader": "^0.8.1",
-    "axios": "^1.7.2",
+    "axios": "^1.22.0",
     "hawk": "^9.0.1",
     "http-proxy-agent": "^7.0.1",
     "https-proxy-agent": "^7.0.1",
